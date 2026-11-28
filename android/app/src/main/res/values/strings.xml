@@ -60,7 +60,12 @@
     <string name="label_color_pink">ピンク</string>
     <string name="label_color_purple">紫</string>
     <string name="label_edit_footer">並べ替えた順にドロワーへ表示されます。名前を変えても本文の文字は書き換えません。ラベルを削除してもメモは消えず、そのラベルが外れるだけです。</string>
-    <string name="trash_retention">30日で消去</string>
+    <string name="trash_days_left">あと%1$d日で消去</string>
     <string name="trash_empty">削除したメモはありません</string>
-    <string name="trash_restore">復元</string>
+    <string name="trash_restore">『%1$s』を元に戻す</string>
+    <string name="trash_delete_forever">『%1$s』を完全に削除</string>
+    <string name="trash_delete_all">すべて完全に削除</string>
+    <string name="trash_restore_hint">で元に戻す</string>
+    <string name="trash_delete_hint">で完全に削除</string>
+    <string name="trash_delete_failed">完全に削除できませんでした</string>
 </resources>
