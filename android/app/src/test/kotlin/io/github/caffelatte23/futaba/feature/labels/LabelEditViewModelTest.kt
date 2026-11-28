@@ -6,6 +6,7 @@ import io.github.caffelatte23.futaba.testing.FakeNoteRepository
 import io.github.caffelatte23.futaba.testing.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
@@ -66,7 +67,7 @@ class LabelEditViewModelTest {
                         repo.renameLabel(id, name)
                     }
 
-                    override fun setLabelColor(
+                    override suspend fun setLabelColor(
                         id: String,
                         color: String,
                     ) {
@@ -179,6 +180,76 @@ class LabelEditViewModelTest {
             assertThat(notes.getValue(trashed).labelIds).containsExactly(label)
             assertThat(notes.getValue(trashed).deletedAt).isNotNull()
             assertThat(notes.getValue(unrelated).labelIds).containsExactly(other)
+            assertThat(vm.pendingUndo.value).isNull()
+        }
+
+    private fun failingColor(): NoteRepository =
+        object : NoteRepository by repo {
+            override suspend fun setLabelColor(
+                id: String,
+                color: String,
+            ): Unit = error("color write failed")
+        }
+
+    @Test
+    fun colorFailureKeepsSheetOpenWithSaveError() =
+        runTest {
+            val id = repo.createLabel("Work")
+            val vm = LabelEditViewModel(failingColor(), main.dispatcher)
+            vm.openEdit(repo.labels.first().single { it.id == id })
+
+            vm.changeSheetColor("#5B92D6")
+            vm.saveSheet()
+            runCurrent()
+
+            assertThat(vm.sheet.value?.error).isEqualTo(LabelEditError.SaveFailed)
+            assertThat(vm.sheet.value?.saving).isFalse()
+        }
+
+    @Test
+    fun failedNewLabelSheetRetriesTheCreatedLabel() =
+        runTest {
+            var failColor = true
+            val flaky =
+                object : NoteRepository by repo {
+                    override suspend fun setLabelColor(
+                        id: String,
+                        color: String,
+                    ) {
+                        check(!failColor) { "color write failed" }
+                        repo.setLabelColor(id, color)
+                    }
+                }
+            val vm = LabelEditViewModel(flaky, main.dispatcher)
+            vm.openNew()
+            vm.changeSheetName("Home")
+            vm.changeSheetColor("#5B92D6")
+            vm.saveSheet()
+            runCurrent()
+            assertThat(vm.sheet.value?.error).isEqualTo(LabelEditError.SaveFailed)
+
+            failColor = false
+            vm.saveSheet()
+            runCurrent()
+            assertThat(vm.sheet.value).isNull()
+            val saved = repo.labels.first().single()
+            assertThat(saved.name).isEqualTo("Home")
+            assertThat(saved.color).isEqualTo("#5B92D6")
+        }
+
+    @Test
+    fun undoIsAvailableJustBeforeFiveSecondsAndGoneAfter() =
+        runTest {
+            val id = repo.createLabel("Work")
+            val vm = LabelEditViewModel(repo, main.dispatcher)
+            vm.openEdit(repo.labels.first().single { it.id == id })
+            vm.deleteFromSheet()
+            runCurrent()
+
+            advanceTimeBy(4_999)
+            assertThat(vm.pendingUndo.value).isNotNull()
+            advanceTimeBy(2)
+            runCurrent()
             assertThat(vm.pendingUndo.value).isNull()
         }
 }

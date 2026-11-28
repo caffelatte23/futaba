@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -111,6 +113,7 @@ private fun SheetNameField(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColorChoices(
     selected: String,
@@ -118,7 +121,8 @@ private fun ColorChoices(
     onColor: (String) -> Unit,
 ) {
     val current = LabelPalette.entries.firstOrNull { it.stored.equals(selected, ignoreCase = true) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    // Wraps on narrow widths (six 48dp targets need 288dp) instead of clipping the last swatch.
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         LabelPalette.entries.forEach { choice ->
             val title = stringResource(choice.title)
             val description = stringResource(R.string.label_color, title)

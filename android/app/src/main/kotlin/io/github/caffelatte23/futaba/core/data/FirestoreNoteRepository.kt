@@ -493,10 +493,19 @@ class FirestoreNoteRepository
             if (!checkNotNull(unique) { "renameLabel failed: write dropped" }) throw DuplicateLabelNameException()
         }
 
-        override fun setLabelColor(
+        override suspend fun setLabelColor(
             id: String,
             color: String,
-        ) = updateLabels("setLabelColor", mapOf(id to mapOf("color" to color)))
+        ) {
+            val done =
+                enqueue("setLabelColor") { user ->
+                    check(user.cachedLabels().any { it.id == id }) { "label no longer exists" }
+                    val ref = user.collection("labels").document(id)
+                    check(commitBatch(user, listOf(updateOp(ref, mapOf("color" to color))))) { "uid changed" }
+                    true
+                }.await()
+            checkNotNull(done) { "setLabelColor failed: write dropped" }
+        }
 
         override fun reorderLabels(idsInOrder: List<String>) =
             updateLabels("reorderLabels", idsInOrder.mapIndexed { i, id -> id to mapOf("order" to i) }.toMap())

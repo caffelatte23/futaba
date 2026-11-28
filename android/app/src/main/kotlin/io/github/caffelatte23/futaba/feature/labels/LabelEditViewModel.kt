@@ -109,29 +109,37 @@ class LabelEditViewModel
             }
         }
 
-        /** Returns the sheet to show afterwards: null once saved, otherwise the same sheet with the error. */
+        /**
+         * Returns the sheet to show afterwards: null once saved, otherwise the sheet with the error.
+         * Steps that already succeeded are folded into the sheet's original, so a retry repeats only the rest.
+         */
         @Suppress("TooGenericExceptionCaught") // The repository can fail while queuing a local write.
         private suspend fun persist(
             sheet: LabelSheetState,
             name: String,
-        ): LabelSheetState? =
-            try {
-                val original = sheet.original
-                if (original == null) {
+        ): LabelSheetState? {
+            var shown = sheet
+            return try {
+                var target = sheet.original
+                if (target == null) {
                     val id = repo.createLabel(name, reuseExisting = false)
-                    if (sheet.color.isNotEmpty()) repo.setLabelColor(id, sheet.color)
-                } else {
-                    if (name != original.name) repo.renameLabel(original.id, name)
-                    if (sheet.color != original.color) repo.setLabelColor(original.id, sheet.color)
+                    target = Label(id, name, "", 0)
+                    shown = sheet.copy(id = id, original = target)
+                } else if (name != target.name) {
+                    repo.renameLabel(target.id, name)
+                    target = target.copy(name = name)
+                    shown = sheet.copy(original = target)
                 }
+                if (sheet.color != target.color) repo.setLabelColor(target.id, sheet.color)
                 null
             } catch (e: CancellationException) {
                 throw e
             } catch (_: DuplicateLabelNameException) {
-                sheet.copy(error = LabelEditError.Duplicate)
+                shown.copy(error = LabelEditError.Duplicate)
             } catch (_: Exception) {
-                sheet.copy(error = LabelEditError.SaveFailed)
+                shown.copy(error = LabelEditError.SaveFailed)
             }
+        }
 
         fun deleteFromSheet() {
             _sheet.value?.takeUnless { it.saving }?.id?.let { id ->
