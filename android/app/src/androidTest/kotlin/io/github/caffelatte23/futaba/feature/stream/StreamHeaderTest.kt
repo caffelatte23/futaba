@@ -1,9 +1,14 @@
 package io.github.caffelatte23.futaba.feature.stream
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import io.github.caffelatte23.futaba.core.designsystem.FutabaTheme
+import io.github.caffelatte23.futaba.core.designsystem.GLYPH_TAG
 import io.github.caffelatte23.futaba.core.model.NoteFilter
 import org.junit.Rule
 import org.junit.Test
@@ -23,7 +28,10 @@ class StreamHeaderTest {
     fun streamHeaderShowsLogo() {
         showHeader(NoteFilter.All)
 
-        compose.onNodeWithText("Futaba").assertIsDisplayed()
+        compose.onNodeWithTag(GLYPH_TAG, useUnmergedTree = true).assertExists()
+        compose
+            .onNodeWithText("Futaba")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
 
     @Test
@@ -32,6 +40,7 @@ class StreamHeaderTest {
 
         compose.onNodeWithText("仕事").assertIsDisplayed()
         compose.onNodeWithText("Futaba").assertDoesNotExist()
+        compose.onNodeWithTag(GLYPH_TAG, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
