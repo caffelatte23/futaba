@@ -149,7 +149,7 @@ fun Composer(
                 }
             }
             Text(
-                "下書き保存済み · Enterで改行",
+                "下書きは自動で保存されます",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
