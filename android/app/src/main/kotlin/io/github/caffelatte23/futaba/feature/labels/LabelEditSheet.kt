@@ -52,7 +52,7 @@ fun LabelEditSheet(
             skipPartiallyExpanded = true,
             confirmValueChange = { it != SheetValue.Hidden || actions.canDismiss() },
         )
-    val isNew = state.id == null
+    val isNew = state.isNew
     ModalBottomSheet(onDismissRequest = actions.dismiss, sheetState = sheetState, modifier = modifier) {
         Column(
             Modifier.navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 16.dp),

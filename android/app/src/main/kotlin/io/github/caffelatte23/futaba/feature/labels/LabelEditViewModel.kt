@@ -29,6 +29,8 @@ enum class LabelEditError { Blank, Duplicate, SaveFailed }
 
 data class LabelSheetState(
     val id: String? = null,
+    /** Fixed when the sheet opens; [id] may be set later for a retry without turning a new sheet into an edit. */
+    val isNew: Boolean = true,
     val name: String = "",
     val color: String = "",
     val error: LabelEditError? = null,
@@ -79,7 +81,8 @@ class LabelEditViewModel
 
         fun openEdit(label: Label) {
             if (_sheet.value?.saving != true) {
-                _sheet.value = LabelSheetState(label.id, label.name, label.color, original = label)
+                _sheet.value =
+                    LabelSheetState(label.id, isNew = false, name = label.name, color = label.color, original = label)
             }
         }
 
@@ -142,7 +145,7 @@ class LabelEditViewModel
         }
 
         fun deleteFromSheet() {
-            _sheet.value?.takeUnless { it.saving }?.id?.let { id ->
+            _sheet.value?.takeUnless { it.saving || it.isNew }?.id?.let { id ->
                 _sheet.value = null
                 deleteLabel(id)
             }

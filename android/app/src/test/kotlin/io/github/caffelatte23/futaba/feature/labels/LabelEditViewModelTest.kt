@@ -227,6 +227,11 @@ class LabelEditViewModelTest {
             vm.saveSheet()
             runCurrent()
             assertThat(vm.sheet.value?.error).isEqualTo(LabelEditError.SaveFailed)
+            assertThat(vm.sheet.value?.isNew).isTrue()
+            vm.deleteFromSheet()
+            runCurrent()
+            assertThat(vm.sheet.value).isNotNull()
+            assertThat(repo.labels.first().map { it.name }).containsExactly("Home")
 
             failColor = false
             vm.saveSheet()
