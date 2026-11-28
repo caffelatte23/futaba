@@ -77,3 +77,6 @@ internal fun streamTitle(
     is NoteFilter.ByLabel -> names.byId[filter.labelId].orEmpty()
     else -> "Futaba"
 }
+
+/** Only the unfiltered stream carries the logo; filtered lists keep their name. */
+internal fun streamHeaderShowsLogo(filter: NoteFilter) = filter == NoteFilter.All

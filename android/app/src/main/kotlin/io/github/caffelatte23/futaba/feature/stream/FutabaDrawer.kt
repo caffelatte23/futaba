@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.caffelatte23.futaba.core.designsystem.FutabaLogo
 import io.github.caffelatte23.futaba.core.model.Label
 import io.github.caffelatte23.futaba.core.model.NoteFilter
 
@@ -46,7 +47,7 @@ fun FutabaDrawer(
     val current = content.current
     ModalDrawerSheet(modifier, drawerContainerColor = MaterialTheme.colorScheme.background) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("Futaba", modifier = Modifier.padding(24.dp), style = MaterialTheme.typography.titleLarge)
+            FutabaLogo(Modifier.padding(24.dp))
             DrawerRow("すべて", current == NoteFilter.All) { onSelect(NoteFilter.All) }
             DrawerRow("ピン留め", current == NoteFilter.Pinned) { onSelect(NoteFilter.Pinned) }
             DrawerRow("ラベルなし", current == NoteFilter.Unlabeled) { onSelect(NoteFilter.Unlabeled) }

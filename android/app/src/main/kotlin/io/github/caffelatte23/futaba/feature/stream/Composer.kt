@@ -149,7 +149,7 @@ fun Composer(
                 }
             }
             Text(
-                "下書き保存済み · Enterで改行",
+                COMPOSER_HINT,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -191,3 +191,5 @@ private fun TextFieldState.pickSuggestion(label: Label) {
         if (hash >= 0) replace(hash, length, "#${label.name} ")
     }
 }
+
+internal const val COMPOSER_HINT = "下書きは自動で保存されます"

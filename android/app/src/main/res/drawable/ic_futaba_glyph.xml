@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="52dp"
+    android:height="39dp"
+    android:viewportWidth="52"
+    android:viewportHeight="39">
+    <!-- Sprout only (no square), cropped to its bounds; same path as ic_launcher_foreground.xml. Tinted at the use site. -->
+    <group
+        android:translateX="-28"
+        android:translateY="-35">
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M50,60 C36,60 28,50 28,37 C41,35 50,41 54,51 C58,41 67,35 80,37 C80,50 72,60 58,60 L58,70 C58,72 56,74 54,74 C52,74 50,72 50,70 Z" />
+    </group>
+</vector>

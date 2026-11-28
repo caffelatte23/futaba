@@ -49,6 +49,7 @@ import androidx.navigation3.runtime.NavKey
 import io.github.caffelatte23.futaba.R
 import io.github.caffelatte23.futaba.core.data.PendingUndo
 import io.github.caffelatte23.futaba.core.data.SharedSnippet
+import io.github.caffelatte23.futaba.core.designsystem.FutabaLogo
 import io.github.caffelatte23.futaba.core.designsystem.FutabaMono
 import io.github.caffelatte23.futaba.core.domain.dayHeader
 import io.github.caffelatte23.futaba.core.model.Note
@@ -134,6 +135,7 @@ fun StreamScreen(
             } else {
                 TopBar(
                     title = streamTitle(filter, state.labelNames),
+                    showLogo = streamHeaderShowsLogo(filter),
                     count = state.count,
                     onMenu = { scope.launch { drawer.open() } },
                     onSearch = { navigate(Search) },
@@ -235,13 +237,14 @@ private fun ComposerEffects(
 @Composable
 private fun TopBar(
     title: String,
+    showLogo: Boolean,
     count: Int,
     onMenu: () -> Unit,
     onSearch: () -> Unit,
 ) {
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onMenu) { Icon(painterResource(R.drawable.ic_menu), contentDescription = "メニュー") }
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        if (showLogo) FutabaLogo() else Text(title, style = MaterialTheme.typography.titleLarge)
         Text(
             "$count",
             modifier = Modifier.padding(start = 8.dp).weight(1f),
