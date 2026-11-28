@@ -18,27 +18,116 @@ class LabelEditViewModelTest {
     private val repo = FakeNoteRepository()
 
     @Test
-    fun addRejectsBlankAndDuplicateName() =
+    fun editSheetRejectsBlankAndDuplicate() =
+        runTest {
+            repo.createLabel("Work")
+            val other = repo.createLabel("Other")
+            val note = repo.add("Original #Other")
+            val vm = LabelEditViewModel(repo, main.dispatcher)
+            vm.openEdit(repo.labels.first().single { it.id == other })
+
+            vm.changeSheetName("  ")
+            vm.saveSheet()
+            runCurrent()
+            assertThat(vm.sheet.value?.error).isEqualTo(LabelEditError.Blank)
+
+            vm.changeSheetName(" wORK ")
+            vm.saveSheet()
+            runCurrent()
+            assertThat(vm.sheet.value?.error).isEqualTo(LabelEditError.Duplicate)
+            assertThat(repo.labels.first().map { it.name }).containsExactly("Work", "Other")
+
+            vm.changeSheetName(" OTHER ")
+            vm.saveSheet()
+            runCurrent()
+            assertThat(vm.sheet.value).isNull()
+            assertThat(repo.labels.first().map { it.name }).containsExactly("Work", "OTHER")
+            assertThat(
+                repo.notes
+                    .first()
+                    .single { it.id == note }
+                    .text,
+            ).isEqualTo("Original #Other")
+        }
+
+    @Test
+    fun saveRenamesAndRecolorsInOneAction() =
+        runTest {
+            val id = repo.createLabel("Work")
+            val renames = mutableListOf<Pair<String, String>>()
+            val colors = mutableListOf<Pair<String, String>>()
+            val recording =
+                object : NoteRepository by repo {
+                    override suspend fun renameLabel(
+                        id: String,
+                        name: String,
+                    ) {
+                        renames += id to name
+                        repo.renameLabel(id, name)
+                    }
+
+                    override fun setLabelColor(
+                        id: String,
+                        color: String,
+                    ) {
+                        colors += id to color
+                        repo.setLabelColor(id, color)
+                    }
+                }
+            val vm = LabelEditViewModel(recording, main.dispatcher)
+            vm.openEdit(repo.labels.first().single { it.id == id })
+
+            vm.changeSheetName(" Home ")
+            vm.changeSheetColor("#5B92D6")
+            vm.saveSheet()
+            runCurrent()
+
+            assertThat(renames).containsExactly(id to "Home")
+            assertThat(colors).containsExactly(id to "#5B92D6")
+            assertThat(vm.sheet.value).isNull()
+            val saved = repo.labels.first().single()
+            assertThat(saved.name).isEqualTo("Home")
+            assertThat(saved.color).isEqualTo("#5B92D6")
+        }
+
+    @Test
+    fun newLabelSheetCreatesWithColor() =
         runTest {
             repo.createLabel("Work")
             val vm = LabelEditViewModel(repo, main.dispatcher)
+            vm.openNew()
+            assertThat(vm.sheet.value?.id).isNull()
 
-            vm.changeNewName("  ")
-            vm.addLabel()
+            vm.changeSheetName("work")
+            vm.saveSheet()
             runCurrent()
-            assertThat(vm.newLabel.value.error).isEqualTo(LabelEditError.Blank)
+            assertThat(vm.sheet.value?.error).isEqualTo(LabelEditError.Duplicate)
 
-            vm.changeNewName(" wORK ")
-            vm.addLabel()
+            vm.changeSheetName(" Personal ")
+            vm.changeSheetColor("#D8749C")
+            vm.saveSheet()
             runCurrent()
-            assertThat(vm.newLabel.value.error).isEqualTo(LabelEditError.Duplicate)
-            assertThat(repo.labels.first().map { it.name }).containsExactly("Work")
 
-            vm.changeNewName(" Personal ")
-            vm.addLabel()
+            assertThat(vm.sheet.value).isNull()
+            val created = repo.labels.first().single { it.name == "Personal" }
+            assertThat(created.color).isEqualTo("#D8749C")
+        }
+
+    @Test
+    fun deleteFromSheetIsUndoable() =
+        runTest {
+            val id = repo.createLabel("Work")
+            val vm = LabelEditViewModel(repo, main.dispatcher)
+            vm.openEdit(repo.labels.first().single { it.id == id })
+
+            vm.deleteFromSheet()
             runCurrent()
-            assertThat(repo.labels.first().map { it.name }).containsExactly("Work", "Personal")
-            assertThat(vm.newLabel.value.text).isEmpty()
+
+            assertThat(vm.sheet.value).isNull()
+            assertThat(repo.labels.first()).isEmpty()
+            vm.undoDelete(checkNotNull(vm.pendingUndo.value))
+            runCurrent()
+            assertThat(repo.labels.first().map { it.id }).containsExactly(id)
         }
 
     @Test
@@ -61,37 +150,6 @@ class LabelEditViewModelTest {
             vm.reorder(expected)
             assertThat(writes).isEqualTo(listOf(expected))
             assertThat(repo.labels.first().map { it.id }).containsExactlyElementsIn(expected).inOrder()
-        }
-
-    @Test
-    fun renameRejectsDuplicateIgnoringCase() =
-        runTest {
-            val work = repo.createLabel("Work")
-            val other = repo.createLabel("Other")
-            val note = repo.add("Original #Other")
-            val vm = LabelEditViewModel(repo, main.dispatcher)
-
-            vm.changeName(other, " wORK ")
-            vm.commitName(other)
-            runCurrent()
-            assertThat(vm.edits.value[other]?.error).isEqualTo(LabelEditError.Duplicate)
-            assertThat(repo.labels.first().associate { it.id to it.name }).containsExactly(work, "Work", other, "Other")
-
-            vm.changeName(other, " OTHER ")
-            vm.commitName(other)
-            runCurrent()
-            assertThat(
-                repo.labels
-                    .first()
-                    .single { it.id == other }
-                    .name,
-            ).isEqualTo("OTHER")
-            assertThat(
-                repo.notes
-                    .first()
-                    .single { it.id == note }
-                    .text,
-            ).isEqualTo("Original #Other")
         }
 
     @Test

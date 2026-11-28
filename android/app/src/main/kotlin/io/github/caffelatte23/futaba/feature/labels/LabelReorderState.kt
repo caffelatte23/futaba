@@ -1,6 +1,6 @@
 package io.github.caffelatte23.futaba.feature.labels
 
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.State
@@ -82,7 +82,7 @@ internal fun Modifier.reorderHandle(
 ): Modifier =
     pointerInput(id, drag, list) {
         try {
-            detectVerticalDragGestures(
+            detectDragGesturesAfterLongPress(
                 onDragStart = { drag.start(id, sourceOrder.value, list.layoutInfo) },
                 onDragCancel = drag::cancel,
                 onDragEnd = {
@@ -95,7 +95,10 @@ internal fun Modifier.reorderHandle(
                     }
                     drag.cancel()
                 },
-                onVerticalDrag = { _, delta -> drag.move(delta, list.layoutInfo) },
+                onDrag = { change, delta ->
+                    change.consume()
+                    drag.move(delta.y, list.layoutInfo)
+                },
             )
         } finally {
             // Lazy items can leave composition while dragging if labels change externally.

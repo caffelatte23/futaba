@@ -176,7 +176,11 @@ private fun StreamDrawer(
         },
         onManageLabels = {
             close()
-            onNavigate(LabelEdit)
+            onNavigate(LabelEdit())
+        },
+        onAddLabel = {
+            close()
+            onNavigate(LabelEdit(openNew = true))
         },
         onSettings = {
             close()

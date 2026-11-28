@@ -27,10 +27,13 @@ private const val UNDO_WINDOW_MS = 5_000L
 
 enum class LabelEditError { Blank, Duplicate, SaveFailed }
 
-data class LabelInput(
-    val text: String = "",
+data class LabelSheetState(
+    val id: String? = null,
+    val name: String = "",
+    val color: String = "",
     val error: LabelEditError? = null,
     val saving: Boolean = false,
+    internal val original: Label? = null,
 )
 
 @Immutable
@@ -59,11 +62,8 @@ class LabelEditViewModel
                 LabelEditContent(labels, labelUsage(notes))
             }.flowOn(workContext).stateIn(viewModelScope, SharingStarted.WhileSubscribed(), LabelEditContent())
 
-        private val _newLabel = MutableStateFlow(LabelInput())
-        val newLabel = _newLabel.asStateFlow()
-
-        private val _edits = MutableStateFlow<Map<String, LabelInput>>(emptyMap())
-        val edits = _edits.asStateFlow()
+        private val _sheet = MutableStateFlow<LabelSheetState?>(null)
+        val sheet = _sheet.asStateFlow()
 
         private val _pendingUndo = MutableStateFlow<PendingLabelUndo?>(null)
         val pendingUndo = _pendingUndo.asStateFlow()
@@ -73,66 +73,72 @@ class LabelEditViewModel
 
         private val deleting = mutableSetOf<String>()
 
-        fun changeNewName(text: String) {
-            if (!_newLabel.value.saving) _newLabel.value = LabelInput(text)
+        fun openNew() {
+            if (_sheet.value?.saving != true) _sheet.value = LabelSheetState()
         }
 
-        fun addLabel() {
-            val input = _newLabel.value
-            submitName(input, { _newLabel.value = it ?: LabelInput() }) { name ->
-                repo.createLabel(name, reuseExisting = false)
+        fun openEdit(label: Label) {
+            if (_sheet.value?.saving != true) {
+                _sheet.value = LabelSheetState(label.id, label.name, label.color, original = label)
             }
         }
 
-        fun changeName(
-            id: String,
-            text: String,
-        ) {
-            if (_edits.value[id]?.saving != true) setEdit(id, LabelInput(text))
+        /** The single place that decides whether the sheet may close; a save in flight keeps it open. */
+        fun canDismissSheet(): Boolean = _sheet.value?.saving != true
+
+        fun dismissSheet() {
+            if (canDismissSheet()) _sheet.value = null
         }
 
-        fun commitName(id: String) {
-            _edits.value[id]?.let { input ->
-                submitName(input, { setEdit(id, it) }) { name -> repo.renameLabel(id, name) }
-            }
-        }
+        fun changeSheetName(text: String) = editSheet { it.copy(name = text, error = null) }
 
-        private fun setEdit(
-            id: String,
-            input: LabelInput?,
-        ) = _edits.update { if (input == null) it - id else it + (id to input) }
+        fun changeSheetColor(color: String) = editSheet { it.copy(color = color) }
 
-        @Suppress("TooGenericExceptionCaught") // The repository can fail while queuing a local write.
-        private fun submitName(
-            input: LabelInput,
-            update: (LabelInput?) -> Unit,
-            save: suspend (String) -> Unit,
-        ) {
-            if (input.saving) return
-            val name = input.text.trim()
-            if (name.isBlank()) {
-                update(input.copy(error = LabelEditError.Blank))
-                return
-            }
-            update(input.copy(error = null, saving = true))
-            viewModelScope.launch {
-                try {
-                    save(name)
-                    update(null)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: DuplicateLabelNameException) {
-                    update(input.copy(error = LabelEditError.Duplicate))
-                } catch (_: Exception) {
-                    update(input.copy(error = LabelEditError.SaveFailed))
+        private fun editSheet(change: (LabelSheetState) -> LabelSheetState) =
+            _sheet.update { if (it == null || it.saving) it else change(it) }
+
+        fun saveSheet() {
+            _sheet.value?.takeUnless { it.saving }?.let { sheet ->
+                val name = sheet.name.trim()
+                if (name.isBlank()) {
+                    _sheet.value = sheet.copy(error = LabelEditError.Blank)
+                } else {
+                    _sheet.value = sheet.copy(error = null, saving = true)
+                    viewModelScope.launch { _sheet.value = persist(sheet, name) }
                 }
             }
         }
 
-        fun setColor(
-            id: String,
-            color: String,
-        ) = repo.setLabelColor(id, color)
+        /** Returns the sheet to show afterwards: null once saved, otherwise the same sheet with the error. */
+        @Suppress("TooGenericExceptionCaught") // The repository can fail while queuing a local write.
+        private suspend fun persist(
+            sheet: LabelSheetState,
+            name: String,
+        ): LabelSheetState? =
+            try {
+                val original = sheet.original
+                if (original == null) {
+                    val id = repo.createLabel(name, reuseExisting = false)
+                    if (sheet.color.isNotEmpty()) repo.setLabelColor(id, sheet.color)
+                } else {
+                    if (name != original.name) repo.renameLabel(original.id, name)
+                    if (sheet.color != original.color) repo.setLabelColor(original.id, sheet.color)
+                }
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: DuplicateLabelNameException) {
+                sheet.copy(error = LabelEditError.Duplicate)
+            } catch (_: Exception) {
+                sheet.copy(error = LabelEditError.SaveFailed)
+            }
+
+        fun deleteFromSheet() {
+            _sheet.value?.takeUnless { it.saving }?.id?.let { id ->
+                _sheet.value = null
+                deleteLabel(id)
+            }
+        }
 
         fun reorder(ids: List<String>) = repo.reorderLabels(ids)
 
@@ -141,7 +147,6 @@ class LabelEditViewModel
             runLabelOperation {
                 try {
                     val snapshot = repo.deleteLabelForUndo(id)
-                    setEdit(id, null)
                     val undo = PendingLabelUndo(_pendingUndo.value?.deleted.orEmpty() + snapshot)
                     _pendingUndo.value = undo
                     viewModelScope.launch {

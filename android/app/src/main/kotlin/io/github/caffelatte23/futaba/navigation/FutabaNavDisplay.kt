@@ -54,8 +54,9 @@ fun FutabaNavDisplay(modifier: Modifier = Modifier) {
                         onTrash = { backStack.add(Trash) },
                     )
                 }
-                entry<LabelEdit> {
+                entry<LabelEdit> { key ->
                     io.github.caffelatte23.futaba.feature.labels.LabelEditScreen(
+                        openNew = key.openNew,
                         onBack = { backStack.removeLastOrNull() },
                     )
                 }
