@@ -21,7 +21,9 @@ data object Search : NavKey
 data object Settings : NavKey
 
 @Serializable
-data object LabelEdit : NavKey
+data class LabelEdit(
+    val openNew: Boolean = false,
+) : NavKey
 
 @Serializable
 data object Trash : NavKey

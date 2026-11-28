@@ -82,7 +82,8 @@ interface NoteRepository {
         name: String,
     )
 
-    fun setLabelColor(
+    /** Saves a colour locally; throws like [renameLabel] when the label is gone or the write cannot be queued. */
+    suspend fun setLabelColor(
         id: String,
         color: String,
     )

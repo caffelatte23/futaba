@@ -136,7 +136,7 @@ class FakeNoteRepository(
         mapLabel(id) { it.copy(name = name) }
     }
 
-    override fun setLabelColor(
+    override suspend fun setLabelColor(
         id: String,
         color: String,
     ) = mapLabel(id) { it.copy(color = color) }
