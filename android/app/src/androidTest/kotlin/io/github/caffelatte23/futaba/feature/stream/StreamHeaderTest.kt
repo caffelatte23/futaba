@@ -28,9 +28,10 @@ class StreamHeaderTest {
     fun streamHeaderShowsLogo() {
         showHeader(NoteFilter.All)
 
-        compose.onNodeWithTag(GLYPH_TAG, useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag(GLYPH_TAG, useUnmergedTree = true).assertIsDisplayed()
         compose
             .onNodeWithText("Futaba")
+            .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
 
