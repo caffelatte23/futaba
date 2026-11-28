@@ -134,8 +134,8 @@ fun StreamScreen(
                 SelectionBar(state.selection.size, state.selectedNotes.all(Note::pinned), state.notesLoaded, actions)
             } else {
                 TopBar(
-                    title = streamTitle(filter, state.labelNames),
-                    showLogo = streamHeaderShowsLogo(filter),
+                    filter = filter,
+                    labelNames = state.labelNames,
                     count = state.count,
                     onMenu = { scope.launch { drawer.open() } },
                     onSearch = { navigate(Search) },
@@ -235,16 +235,21 @@ private fun ComposerEffects(
 }
 
 @Composable
-private fun TopBar(
-    title: String,
-    showLogo: Boolean,
+internal fun TopBar(
+    filter: NoteFilter,
+    labelNames: LabelNames,
     count: Int,
     onMenu: () -> Unit,
     onSearch: () -> Unit,
 ) {
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onMenu) { Icon(painterResource(R.drawable.ic_menu), contentDescription = "メニュー") }
-        if (showLogo) FutabaLogo() else Text(title, style = MaterialTheme.typography.titleLarge)
+        // Only the unfiltered stream carries the logo; filtered lists keep their name.
+        if (filter == NoteFilter.All) {
+            FutabaLogo()
+        } else {
+            Text(streamTitle(filter, labelNames), style = MaterialTheme.typography.titleLarge)
+        }
         Text(
             "$count",
             modifier = Modifier.padding(start = 8.dp).weight(1f),

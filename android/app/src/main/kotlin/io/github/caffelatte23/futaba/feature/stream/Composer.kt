@@ -149,7 +149,7 @@ fun Composer(
                 }
             }
             Text(
-                COMPOSER_HINT,
+                "下書きは自動で保存されます",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -191,5 +191,3 @@ private fun TextFieldState.pickSuggestion(label: Label) {
         if (hash >= 0) replace(hash, length, "#${label.name} ")
     }
 }
-
-internal const val COMPOSER_HINT = "下書きは自動で保存されます"
