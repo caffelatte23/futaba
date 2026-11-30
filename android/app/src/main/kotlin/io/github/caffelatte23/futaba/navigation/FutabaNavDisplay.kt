@@ -1,5 +1,9 @@
 package io.github.caffelatte23.futaba.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -12,6 +16,17 @@ import io.github.caffelatte23.futaba.feature.detail.DetailScreen
 import io.github.caffelatte23.futaba.feature.search.SearchScreen
 import io.github.caffelatte23.futaba.feature.stream.StreamScreen
 
+private const val SLIDE_MS = 300
+private const val PARALLAX_DIVISOR = 4
+
+// Horizontal slide; the screen underneath moves a quarter as far.
+private val FORWARD =
+    slideInHorizontally(tween(SLIDE_MS)) { width -> width } togetherWith
+        slideOutHorizontally(tween(SLIDE_MS)) { width -> -width / PARALLAX_DIVISOR }
+private val BACK =
+    slideInHorizontally(tween(SLIDE_MS)) { width -> -width / PARALLAX_DIVISOR } togetherWith
+        slideOutHorizontally(tween(SLIDE_MS)) { width -> width }
+
 @Composable
 fun FutabaNavDisplay(modifier: Modifier = Modifier) {
     val backStack = rememberNavBackStack(Stream())
@@ -19,6 +34,9 @@ fun FutabaNavDisplay(modifier: Modifier = Modifier) {
         backStack = backStack,
         modifier = modifier,
         onBack = { backStack.removeLastOrNull() },
+        transitionSpec = { FORWARD },
+        popTransitionSpec = { BACK },
+        predictivePopTransitionSpec = { BACK },
         entryDecorators =
             listOf(
                 rememberSaveableStateHolderNavEntryDecorator(),

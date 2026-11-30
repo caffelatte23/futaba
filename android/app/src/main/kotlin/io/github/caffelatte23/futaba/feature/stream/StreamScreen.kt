@@ -1,6 +1,7 @@
 package io.github.caffelatte23.futaba.feature.stream
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -272,6 +274,14 @@ private fun StreamList(
     modifier: Modifier = Modifier,
 ) {
     val today = remember { LocalDate.now() }
+    val entering = rememberEntering(state)
+    val noteRow: @Composable (Note, Modifier) -> Unit = { note, rowModifier ->
+        AnimatedNote(note.id in entering, rowModifier) {
+            NoteCard(note, state.labelNames, { onTap(note.id) }, selected = note.id in state.selection) {
+                onLongPress(note.id)
+            }
+        }
+    }
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -279,19 +289,11 @@ private fun StreamList(
     ) {
         if (state.pinned.isNotEmpty()) {
             item(key = "pinned-header") { SectionHeader("ピン留め ${state.pinned.size}件") }
-            items(state.pinned, key = { it.id }) { note ->
-                NoteCard(note, state.labelNames, { onTap(note.id) }, selected = note.id in state.selection) {
-                    onLongPress(note.id)
-                }
-            }
+            items(state.pinned, key = ::noteKey) { noteRow(it, Modifier.animateItem(NOTE_FADE, NOTE_MOVE, NOTE_FADE)) }
         }
         state.sections.forEach { section ->
             item(key = "day-${section.date}") { SectionHeader(dayHeader(section.date, today)) }
-            items(section.notes, key = { it.id }) { note ->
-                NoteCard(note, state.labelNames, { onTap(note.id) }, selected = note.id in state.selection) {
-                    onLongPress(note.id)
-                }
-            }
+            items(section.notes, key = ::noteKey) { noteRow(it, Modifier.animateItem(NOTE_FADE, NOTE_MOVE, NOTE_FADE)) }
         }
     }
 }
