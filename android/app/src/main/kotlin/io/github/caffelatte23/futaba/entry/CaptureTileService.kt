@@ -3,6 +3,7 @@ package io.github.caffelatte23.futaba.entry
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.TileService
 import io.github.caffelatte23.futaba.EXTRA_FOCUS_COMPOSER
@@ -13,6 +14,7 @@ class CaptureTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         qsTile?.apply {
+            icon = Icon.createWithResource(this@CaptureTileService, R.drawable.ic_futaba_glyph)
             label = getString(R.string.capture_tile_label)
             contentDescription = getString(R.string.capture_tile_content_description)
             updateTile()
