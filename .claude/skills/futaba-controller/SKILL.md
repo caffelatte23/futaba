@@ -9,7 +9,7 @@ description: Futaba の実装を調整役（Opus）として進めるときの�
 
 - 実装は Sonnet（Claude サブエージェント）と Codex（`codex exec`）。調整役はコードを書かない（衝突の機械的な解消は可）。
 - レビューは実装と別モデル。手順は `futaba-review`、実装側は `futaba-task` を必ず読ませる。
-- 担当は Issue ラベル `agent:sonnet` / `agent:codex`。進捗台帳は `.superpowers/sdd/v1/progress.md`。
+- 担当は Issue ラベル `agent:sonnet` / `agent:codex`。進捗台帳は `.superpowers/sdd/<バージョン>/progress.md`。
 
 ## 1タスクの流れ
 
@@ -25,7 +25,11 @@ description: Futaba の実装を調整役（Opus）として進めるときの�
 ## 運用上の決まり
 
 - `gradlew --stop` は誰も作業していないときに調整役だけが実行。
-- エミュレータは必要なときだけ起動（メモリ不足で自動停止される）。ワイヤレスデバッグの実機がつながっていれば実機を使う（`10.0.2.2` を使う `check:device` は実機では動かない）。
+- エミュレータは必要なときだけ起動（メモリ不足で自動停止される）。`check:device` は Firestore・Auth のテストが `10.0.2.2` を使うのでエミュレータで走らせる。実機はデバッグ版と同じ applicationId の利用者のリリース版が入っているため、テストにはアンインストールが要る（利用者の許可が必要）。
+- `connectedDebugAndroidTest` はつながっている全端末に入れる。実機がつながったままならエミュレータで走らせる前に `adb disconnect` するか `ANDROID_SERIAL` を指定する。
+- 実機確認用のビルドはリリース版を `adb install -r` で上書き（データは残る）。拡張に触れた PR のマージ後は `pnpm --filter extension build` してから、利用者に `chrome://extensions` で再読み込みを頼む（ビルドし忘れで古いポップアップのまま確認を頼んだことがある）。
+- 同じ作業フォルダで実装担当が作業中にブランチを切り替えない（`git checkout main` 等は別の作業フォルダか作業後に）。
+- 画面の見た目を変えるタスクは、レビュアーがデザインボードを読めないことがある。ボードの該当マークアップ（生成元 `gen.js` の該当行）をレビューの入力に渡し、数値の照合を頼む。マージ前に調整役が実機のスクリーンショットをボードと見比べる。
 - 同時に動かすエージェントは2本まで（15.6GB のメモリでエミュレータ・Gradle・Firestore エミュレータが重なると OS に自動停止される）。
 - タスク完了時と自動停止が起きたときに後片付け: 親のいない Firestore エミュレータ（cloud-firestore-emulator の java）・Gradle/Kotlin デーモン・エミュレータを確認し、誰も作業していなければ止める。コマンドラインまで確認し、ユーザーのアプリ（Claude/Codex/ChatGPT デスクトップ等）は止めない。
 - `ship.sh` は `CLOSE=Closes` か `CLOSE=Refs` を必ず付けて実行する（未指定ならスクリプトが止まる）。
