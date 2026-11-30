@@ -28,6 +28,8 @@ description: Futaba の実装タスク（Issue / 計画の Task N）を1つ実�
 - **Firestore の読み込み直後の空や一時的な値**で破壊的な処理（フォールバック・削除）をしない。uid 確定＋データ到着を条件にする。
 - suspend の repository 呼び出しは失敗し得る（未ログイン等）。UI では CancellationException 以外を捕まえて表示し、入力は保持する。
 - メインスレッドで全件処理しない（`flowOn(Dispatchers.Default)`、入力は debounce）。
+- **brief が前提にした API の能力が足りないときは、回避の仕組みを作り込む前に止めて報告する**（例: `animateItem` に縮小が無い → 退場中の行を保持する仕組みが表示の不具合を3つ生み、取りやめた。#66）。
+- 色は `FutabaTheme` のスキームから取る。Material 3 部品が使う container 色（`primaryContainer` 等）がスキームで未設定だと既定の紫が出る（#75）。
 - **UI の一時状態の判定は持ち主から同期的に読む**: シートを閉じてよいか・送信してよいか等を、再コンポーズ後の Compose 状態で判定しない。持ち主（セッション/ViewModel）のフィールドを同期的に読む単一の述語（例 `canClose()`）を、ジェスチャー・戻る・完了・キャンセルのすべての経路で使う。
 
 ## 検査・ビルド
