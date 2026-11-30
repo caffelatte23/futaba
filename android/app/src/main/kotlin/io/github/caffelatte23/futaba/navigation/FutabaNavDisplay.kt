@@ -4,10 +4,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
@@ -20,20 +26,34 @@ private const val SLIDE_MS = 300
 private const val PARALLAX_DIVISOR = 4
 
 // Horizontal slide; the screen underneath moves a quarter as far.
-private val FORWARD =
+internal val FORWARD =
     slideInHorizontally(tween(SLIDE_MS)) { width -> width } togetherWith
         slideOutHorizontally(tween(SLIDE_MS)) { width -> -width / PARALLAX_DIVISOR }
 private val BACK =
     slideInHorizontally(tween(SLIDE_MS)) { width -> -width / PARALLAX_DIVISOR } togetherWith
         slideOutHorizontally(tween(SLIDE_MS)) { width -> width }
 
+// Screens such as Stream / Detail / Search have no background, so the slide would show the screen underneath.
 @Composable
-fun FutabaNavDisplay(modifier: Modifier = Modifier) {
-    val backStack = rememberNavBackStack(Stream())
+internal fun <T : Any> opaqueBackgroundNavEntryDecorator(): NavEntryDecorator<T> =
+    NavEntryDecorator { entry ->
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { entry.Content() }
+    }
+
+// The NavDisplay settings (transitions, decorators) shared by the app and its test.
+// NavDisplay itself takes a List; the stack is snapshot state.
+@Composable
+@Suppress("UnstableCollections")
+internal fun <T : Any> FutabaNavHost(
+    backStack: List<T>,
+    onBack: () -> Unit,
+    entryProvider: (T) -> NavEntry<T>,
+    modifier: Modifier = Modifier,
+) {
     NavDisplay(
         backStack = backStack,
         modifier = modifier,
-        onBack = { backStack.removeLastOrNull() },
+        onBack = onBack,
         transitionSpec = { FORWARD },
         popTransitionSpec = { BACK },
         predictivePopTransitionSpec = { BACK },
@@ -41,7 +61,19 @@ fun FutabaNavDisplay(modifier: Modifier = Modifier) {
             listOf(
                 rememberSaveableStateHolderNavEntryDecorator(),
                 rememberViewModelStoreNavEntryDecorator(),
+                opaqueBackgroundNavEntryDecorator(),
             ),
+        entryProvider = entryProvider,
+    )
+}
+
+@Composable
+fun FutabaNavDisplay(modifier: Modifier = Modifier) {
+    val backStack = rememberNavBackStack(Stream())
+    FutabaNavHost(
+        backStack = backStack,
+        modifier = modifier,
+        onBack = { backStack.removeLastOrNull() },
         entryProvider =
             entryProvider {
                 entry<Stream> { key ->
