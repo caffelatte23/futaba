@@ -98,8 +98,6 @@ fun StreamScreen(
     UndoSnackbarEffect(undo, snackbar, viewModel::now, viewModel::restore, viewModel::clearUndo)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    // Deleted ids still shrinking away; the delete itself (with undo) has already been issued.
-    var exiting by remember { mutableStateOf(emptySet<String>()) }
     val navigate: (NavKey) -> Unit = {
         viewModel.flushComposer(composer)
         onNavigate(it)
@@ -132,10 +130,7 @@ fun StreamScreen(
                             viewModel::clearSelection,
                             viewModel.labelSheet::open,
                             viewModel::pinSelected,
-                            {
-                                exiting += state.selection
-                                viewModel.deleteSelected()
-                            },
+                            viewModel::deleteSelected,
                         )
                     }
                 SelectionBar(state.selection.size, state.selectedNotes.all(Note::pinned), state.notesLoaded, actions)
@@ -152,7 +147,6 @@ fun StreamScreen(
                 state,
                 onTap = { if (selecting) viewModel.toggleSelect(it) else navigate(Detail(it)) },
                 onLongPress = viewModel::toggleSelect,
-                exiting = remember(exiting) { ExitingNotes(exiting) { exiting -= it } },
                 modifier = Modifier.weight(1f),
             )
             SnackbarHost(snackbar)
@@ -277,13 +271,12 @@ private fun StreamList(
     state: StreamUiState,
     onTap: (String) -> Unit,
     onLongPress: (String) -> Unit,
-    exiting: ExitingNotes,
     modifier: Modifier = Modifier,
 ) {
     val today = remember { LocalDate.now() }
-    val rows = rememberRows(state, exiting)
+    val entering = rememberEntering(state)
     val noteRow: @Composable (Note, Modifier) -> Unit = { note, rowModifier ->
-        AnimatedNote(rows.motion(note.id), { exiting.drop(setOf(note.id)) }, rowModifier) {
+        AnimatedNote(note.id in entering, rowModifier) {
             NoteCard(note, state.labelNames, { onTap(note.id) }, selected = note.id in state.selection) {
                 onLongPress(note.id)
             }
@@ -294,11 +287,11 @@ private fun StreamList(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (rows.pinned.isNotEmpty()) {
+        if (state.pinned.isNotEmpty()) {
             item(key = "pinned-header") { SectionHeader("ピン留め ${state.pinned.size}件") }
-            items(rows.pinned, key = ::noteKey) { noteRow(it, Modifier.animateItem(NOTE_FADE, NOTE_MOVE, NOTE_FADE)) }
+            items(state.pinned, key = ::noteKey) { noteRow(it, Modifier.animateItem(NOTE_FADE, NOTE_MOVE, NOTE_FADE)) }
         }
-        rows.sections.forEach { section ->
+        state.sections.forEach { section ->
             item(key = "day-${section.date}") { SectionHeader(dayHeader(section.date, today)) }
             items(section.notes, key = ::noteKey) { noteRow(it, Modifier.animateItem(NOTE_FADE, NOTE_MOVE, NOTE_FADE)) }
         }

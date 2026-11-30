@@ -24,18 +24,13 @@ class NoteKeyTest {
 class NoteAnimationTest {
     @Test
     fun enteringIdsAreDecidedWhenTheListUpdates() {
-        assertThat(enteringIds(null, setOf("a"))).isEmpty() // first load
-        assertThat(enteringIds(setOf("a"), setOf("a", "new"))).containsExactly("new")
-        assertThat(enteringIds(setOf("a", "b"), setOf("a"))).isEmpty()
-        assertThat(enteringIds(setOf("a"), setOf("a"))).isEmpty() // a later scroll is not an update
-    }
-
-    @Test
-    fun exitingItemsKeepTheirOldPosition() {
-        val merged = keepExiting(listOf("a", "b", "c"), listOf("a", "c"), { it }) { it == "b" }
-        assertThat(merged).containsExactly("a", "b", "c").inOrder()
-        assertThat(keepExiting(listOf("a", "b"), listOf("b"), { it }) { it == "a" }).containsExactly("a", "b").inOrder()
-        // not marked as exiting (e.g. removed by sync): gone at once
-        assertThat(keepExiting(listOf("a", "b"), listOf("b"), { it }) { false }).containsExactly("b")
+        assertThat(enteringIds(null, setOf("a"), loaded = true)).isEmpty() // first load
+        assertThat(enteringIds(setOf("a"), setOf("a", "new"), loaded = true)).containsExactly("new")
+        assertThat(enteringIds(setOf("a", "b"), setOf("a"), loaded = true)).isEmpty()
+        assertThat(enteringIds(setOf("a"), setOf("a"), loaded = true)).isEmpty() // a later scroll is not an update
+        // loaded-empty is a baseline
+        assertThat(enteringIds(emptySet(), setOf("first"), loaded = true)).containsExactly("first")
+        assertThat(enteringIds(null, emptySet(), loaded = true)).isEmpty()
+        assertThat(enteringIds(setOf("a"), setOf("a", "b"), loaded = false)).isEmpty() // placeholder list
     }
 }
