@@ -17,8 +17,12 @@ import androidx.glance.action.ActionModifier
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.StartActivityClassAction
 import androidx.glance.layout.EmittableBox
+import androidx.glance.layout.EmittableColumn
+import androidx.glance.layout.EmittableSpacer
+import androidx.glance.layout.HeightModifier
 import androidx.glance.semantics.SemanticsModifier
 import androidx.glance.semantics.SemanticsProperties
+import androidx.glance.unit.Dimension
 import com.google.common.truth.Truth.assertThat
 import io.github.caffelatte23.futaba.EXTRA_FOCUS_COMPOSER
 import io.github.caffelatte23.futaba.MainActivity
@@ -36,9 +40,33 @@ class CaptureWidgetContentTest {
         val nodes = render(large)
 
         assertThat(nodes.texts())
-            .containsExactly("Futaba", "3件", "思いついたら、そのまま書く", "00:03", "最新", "00:02", "次のメモ")
+            .containsExactly("Futaba", "3", "思いついたら、そのまま書く", "00:03", "最新", "00:02", "次のメモ")
             .inOrder()
         assertThat(nodes.images()).containsExactly(R.drawable.ic_futaba_glyph, R.drawable.ic_widget_add)
+    }
+
+    @Test
+    fun recentAreaFollowsInputWithoutVerticalWeight() {
+        val nodes = render(large)
+        val targets = nodes.clickTargets()
+        val input = targets.single { it.activityAction().parameters[focusKey] == true }
+        val recent = targets.single { it.activityAction().parameters[focusKey] == null }
+        val content = nodes.filterIsInstance<EmittableColumn>().first()
+
+        val hasFlexibleHeight =
+            content.children.any { child ->
+                child.modifier.any {
+                    it is HeightModifier &&
+                        (it.height == Dimension.Expand || it.height == Dimension.Fill)
+                }
+            }
+        assertThat(hasFlexibleHeight).isFalse()
+        val inputIndex = content.children.indexOf(input)
+        assertThat(inputIndex).isAtLeast(0)
+        val gap = content.children[inputIndex + 1]
+        assertThat(gap).isInstanceOf(EmittableSpacer::class.java)
+        assertThat(gap.modifier.any { ((it as? HeightModifier)?.height as? Dimension.Dp)?.dp == 10.dp }).isTrue()
+        assertThat(content.children.drop(inputIndex + 2)).containsExactly(recent)
     }
 
     @Test
