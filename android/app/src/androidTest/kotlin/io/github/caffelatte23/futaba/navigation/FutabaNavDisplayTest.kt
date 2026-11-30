@@ -13,7 +13,6 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.navigation3.runtime.entryProvider
-import androidx.navigation3.ui.NavDisplay
 import com.google.common.truth.Truth.assertThat
 import io.github.caffelatte23.futaba.core.designsystem.FutabaTheme
 import org.junit.Rule
@@ -30,10 +29,9 @@ class FutabaNavDisplayTest {
         compose.setContent {
             FutabaTheme {
                 background = MaterialTheme.colorScheme.background
-                NavDisplay(
+                FutabaNavHost(
                     backStack = backStack,
-                    transitionSpec = { FORWARD },
-                    entryDecorators = listOf(opaqueBackgroundNavEntryDecorator()),
+                    onBack = { backStack.removeLastOrNull() },
                     entryProvider =
                         entryProvider {
                             entry<String> { Box(Modifier.fillMaxSize().background(Color.Red)) }
@@ -47,8 +45,10 @@ class FutabaNavDisplayTest {
         compose.mainClock.advanceTimeBy(150)
 
         val image = compose.onRoot().captureToImage()
-        // Three quarters across: inside the incoming screen, outside the shifted one underneath.
-        val pixel = image.toPixelMap()[image.width * 3 / 4, image.height / 2]
-        assertThat(pixel.toArgb()).isEqualTo(background.toArgb())
+        val map = image.toPixelMap()
+        // Mid-slide: the old screen (red) has only moved 1/8 width, so the left edge still shows it.
+        assertThat(map[image.width / 16, image.height / 2].toArgb()).isEqualTo(Color.Red.toArgb())
+        // Three quarters across, both screens overlap; the transparent incoming one must hide the red.
+        assertThat(map[image.width * 3 / 4, image.height / 2].toArgb()).isEqualTo(background.toArgb())
     }
 }

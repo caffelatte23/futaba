@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -34,18 +35,25 @@ private val BACK =
 
 // Screens such as Stream / Detail / Search have no background, so the slide would show the screen underneath.
 @Composable
-internal fun opaqueBackgroundNavEntryDecorator(): NavEntryDecorator<Any> =
+internal fun <T : Any> opaqueBackgroundNavEntryDecorator(): NavEntryDecorator<T> =
     NavEntryDecorator { entry ->
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { entry.Content() }
     }
 
+// The NavDisplay settings (transitions, decorators) shared by the app and its test.
+// NavDisplay itself takes a List; the stack is snapshot state.
 @Composable
-fun FutabaNavDisplay(modifier: Modifier = Modifier) {
-    val backStack = rememberNavBackStack(Stream())
+@Suppress("UnstableCollections")
+internal fun <T : Any> FutabaNavHost(
+    backStack: List<T>,
+    onBack: () -> Unit,
+    entryProvider: (T) -> NavEntry<T>,
+    modifier: Modifier = Modifier,
+) {
     NavDisplay(
         backStack = backStack,
         modifier = modifier,
-        onBack = { backStack.removeLastOrNull() },
+        onBack = onBack,
         transitionSpec = { FORWARD },
         popTransitionSpec = { BACK },
         predictivePopTransitionSpec = { BACK },
@@ -55,6 +63,17 @@ fun FutabaNavDisplay(modifier: Modifier = Modifier) {
                 rememberViewModelStoreNavEntryDecorator(),
                 opaqueBackgroundNavEntryDecorator(),
             ),
+        entryProvider = entryProvider,
+    )
+}
+
+@Composable
+fun FutabaNavDisplay(modifier: Modifier = Modifier) {
+    val backStack = rememberNavBackStack(Stream())
+    FutabaNavHost(
+        backStack = backStack,
+        modifier = modifier,
+        onBack = { backStack.removeLastOrNull() },
         entryProvider =
             entryProvider {
                 entry<Stream> { key ->
