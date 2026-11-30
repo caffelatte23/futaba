@@ -63,6 +63,7 @@ import io.github.caffelatte23.futaba.navigation.LabelEdit
 import io.github.caffelatte23.futaba.navigation.Search
 import io.github.caffelatte23.futaba.navigation.Settings
 import io.github.caffelatte23.futaba.navigation.Stream
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -98,6 +99,8 @@ fun StreamScreen(
     UndoSnackbarEffect(undo, snackbar, viewModel::now, viewModel::restore, viewModel::clearUndo)
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    // Ids being deleted: they shrink away first, then the real delete (with undo) runs.
+    var leaving by remember { mutableStateOf(emptySet<String>()) }
     val navigate: (NavKey) -> Unit = {
         viewModel.flushComposer(composer)
         onNavigate(it)
@@ -130,7 +133,17 @@ fun StreamScreen(
                             viewModel::clearSelection,
                             viewModel.labelSheet::open,
                             viewModel::pinSelected,
-                            viewModel::deleteSelected,
+                            {
+                                val ids = state.selection.toList()
+                                if (leaving.isEmpty() && ids.isNotEmpty()) {
+                                    leaving = ids.toSet()
+                                    scope.launch {
+                                        delay(NOTE_ANIMATION_MS.toLong())
+                                        viewModel.deleteNotes(ids)
+                                        leaving = emptySet()
+                                    }
+                                }
+                            },
                         )
                     }
                 SelectionBar(state.selection.size, state.selectedNotes.all(Note::pinned), state.notesLoaded, actions)
@@ -147,6 +160,7 @@ fun StreamScreen(
                 state,
                 onTap = { if (selecting) viewModel.toggleSelect(it) else navigate(Detail(it)) },
                 onLongPress = viewModel::toggleSelect,
+                isLeaving = { it in leaving },
                 modifier = Modifier.weight(1f),
             )
             SnackbarHost(snackbar)
@@ -266,22 +280,21 @@ internal fun TopBar(
     }
 }
 
-/** Row identity for `animateItem`: the note id, so edits and moves animate instead of re-creating. */
-internal fun noteKey(note: Note): String = note.id
-
-// ~200ms; Compose skips these itself when the system animator scale is 0.
-private const val NOTE_ANIMATION_MS = 200
-private val NOTE_FADE = tween<Float>(NOTE_ANIMATION_MS)
-private val NOTE_MOVE = tween<IntOffset>(NOTE_ANIMATION_MS)
-
 @Composable
 private fun StreamList(
     state: StreamUiState,
     onTap: (String) -> Unit,
     onLongPress: (String) -> Unit,
+    isLeaving: (String) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val today = remember { LocalDate.now() }
+    // Ids already on screen; only notes added after the first load slide in.
+    val baseline = remember { mutableSetOf<String>() to mutableStateOf(false) }
+    if (!baseline.second.value && state.notesLoaded) {
+        baseline.first.addAll(state.pinned.map(Note::id) + state.sections.flatMap { it.notes.map(Note::id) })
+        baseline.second.value = true
+    }
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -290,28 +303,40 @@ private fun StreamList(
         if (state.pinned.isNotEmpty()) {
             item(key = "pinned-header") { SectionHeader("ピン留め ${state.pinned.size}件") }
             items(state.pinned, key = ::noteKey) { note ->
-                NoteCard(
-                    note,
-                    state.labelNames,
-                    { onTap(note.id) },
-                    modifier = Modifier.animateItem(NOTE_FADE, NOTE_MOVE, NOTE_FADE),
-                    selected = note.id in state.selection,
+                AnimatedNote(
+                    note.id,
+                    baseline,
+                    isLeaving(note.id),
+                    Modifier.animateItem(NOTE_FADE, NOTE_MOVE, NOTE_FADE),
                 ) {
-                    onLongPress(note.id)
+                    NoteCard(
+                        note,
+                        state.labelNames,
+                        { onTap(note.id) },
+                        selected = note.id in state.selection,
+                    ) {
+                        onLongPress(note.id)
+                    }
                 }
             }
         }
         state.sections.forEach { section ->
             item(key = "day-${section.date}") { SectionHeader(dayHeader(section.date, today)) }
             items(section.notes, key = ::noteKey) { note ->
-                NoteCard(
-                    note,
-                    state.labelNames,
-                    { onTap(note.id) },
-                    modifier = Modifier.animateItem(NOTE_FADE, NOTE_MOVE, NOTE_FADE),
-                    selected = note.id in state.selection,
+                AnimatedNote(
+                    note.id,
+                    baseline,
+                    isLeaving(note.id),
+                    Modifier.animateItem(NOTE_FADE, NOTE_MOVE, NOTE_FADE),
                 ) {
-                    onLongPress(note.id)
+                    NoteCard(
+                        note,
+                        state.labelNames,
+                        { onTap(note.id) },
+                        selected = note.id in state.selection,
+                    ) {
+                        onLongPress(note.id)
+                    }
                 }
             }
         }

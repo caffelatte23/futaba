@@ -20,3 +20,12 @@ class NoteKeyTest {
         assertThat(noteKey(note("a", "x"))).isEqualTo("a")
     }
 }
+
+class AnimatesInTest {
+    @Test
+    fun onlyNotesMissingFromTheLoadedBaselineAnimateIn() {
+        assertThat(animatesIn(null, "a")).isFalse() // not loaded yet
+        assertThat(animatesIn(setOf("a"), "a")).isFalse()
+        assertThat(animatesIn(setOf("a"), "new")).isTrue()
+    }
+}

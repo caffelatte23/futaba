@@ -238,8 +238,9 @@ class StreamViewModel
             clearSelection()
         }
 
-        fun deleteSelected() {
-            val ids = state.value.selection.toList()
+        fun deleteSelected() = deleteNotes(state.value.selection.toList())
+
+        fun deleteNotes(ids: List<String>) {
             if (ids.isNotEmpty()) {
                 repo.delete(ids)
                 undoBus.postDeleted(ids)
