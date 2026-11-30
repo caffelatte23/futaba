@@ -4,8 +4,11 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
@@ -28,15 +31,19 @@ import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.appwidget.updateAll
 import androidx.glance.background
+import androidx.glance.color.ColorProvider
 import androidx.glance.currentState
 import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
+import androidx.glance.text.FontFamily
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -48,6 +55,7 @@ import io.github.caffelatte23.futaba.EXTRA_FOCUS_COMPOSER
 import io.github.caffelatte23.futaba.MainActivity
 import io.github.caffelatte23.futaba.R
 import io.github.caffelatte23.futaba.core.data.NoteRepository
+import io.github.caffelatte23.futaba.core.designsystem.FutabaColors
 import io.github.caffelatte23.futaba.core.designsystem.FutabaTypography
 import io.github.caffelatte23.futaba.core.designsystem.FutabaWidgetColors
 import io.github.caffelatte23.futaba.core.model.Note
@@ -57,6 +65,19 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val TouchTargetHeight = 48.dp
+private val SectionGap = 10.dp
+private const val DARK_WIDGET_BACKGROUND_BLEND = 0.5f
+private const val DARK_INPUT_BACKGROUND_BLEND = 0.875f
+private val LargeWidgetBackground =
+    ColorProvider(
+        day = FutabaColors.LightCard,
+        night = lerp(FutabaColors.DarkBackground, FutabaColors.DarkCard, DARK_WIDGET_BACKGROUND_BLEND),
+    )
+private val LargeInputBackground =
+    ColorProvider(
+        day = FutabaColors.LightBackground,
+        night = lerp(Color.Black, FutabaColors.DarkBackground, DARK_INPUT_BACKGROUND_BLEND),
+    )
 
 // Include launchers that report the legacy 40 dp and 110 dp cell heights.
 private val CompactSize = DpSize(40.dp, 40.dp)
@@ -162,10 +183,12 @@ internal fun CaptureWidgetContent(
         }
 
         else -> {
-            Column(modifier = root.background(GlanceTheme.colors.background).padding(horizontal = 8.dp)) {
-                WidgetHeader(snapshot?.count, modifier = GlanceModifier.fillMaxWidth().height(14.dp))
+            Column(modifier = root.background(LargeWidgetBackground).padding(horizontal = 16.dp, vertical = 14.dp)) {
+                WidgetHeader(snapshot?.count, modifier = GlanceModifier.fillMaxWidth())
+                Spacer(GlanceModifier.height(SectionGap))
                 AddIdeaButton(wide = false, modifier = GlanceModifier.fillMaxWidth().height(TouchTargetHeight))
-                RecentIdeas(snapshot, emptyLabel, modifier = GlanceModifier.fillMaxWidth().defaultWeight())
+                Spacer(GlanceModifier.height(SectionGap))
+                RecentIdeas(snapshot, emptyLabel, modifier = GlanceModifier.fillMaxWidth())
             }
         }
     }
@@ -191,20 +214,29 @@ private fun WidgetHeader(
     modifier: GlanceModifier = GlanceModifier,
 ) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        WidgetGlyph(boxed = false, modifier = GlanceModifier.size(14.dp))
+        WidgetGlyph(boxed = false, modifier = GlanceModifier.size(22.dp))
         Text(
             text = "Futaba",
             modifier = GlanceModifier.defaultWeight().padding(start = 4.dp),
             style =
                 TextStyle(
                     color = GlanceTheme.colors.onBackground,
-                    fontSize = FutabaTypography.labelSmall.fontSize,
+                    fontSize = FutabaTypography.labelLarge.fontSize,
                     fontWeight = FontWeight.Bold,
                 ),
             maxLines = 1,
         )
         if (count != null) {
-            Text(text = "${count}件", style = widgetSecondaryText(), maxLines = 1)
+            Text(
+                text = count.toString(),
+                style =
+                    TextStyle(
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = FutabaTypography.labelMedium.fontSize,
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                maxLines = 1,
+            )
         }
     }
 }
@@ -214,13 +246,21 @@ private fun AddIdeaButton(
     wide: Boolean,
     modifier: GlanceModifier = GlanceModifier,
 ) {
+    val background =
+        if (wide) {
+            modifier.background(GlanceTheme.colors.surface).cornerRadius(12.dp)
+        } else {
+            modifier.background(
+                ImageProvider(R.drawable.widget_rounded_background),
+                colorFilter = ColorFilter.tint(LargeInputBackground),
+            )
+        }
     Row(
         modifier =
-            modifier
-                .background(GlanceTheme.colors.surface)
-                .cornerRadius(12.dp)
-                .clickable(captureAction())
-                .padding(horizontal = 8.dp),
+            background
+                .clickable(
+                    captureAction(),
+                ).padding(start = if (wide) 8.dp else 12.dp, end = if (wide) 8.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (wide) {
@@ -241,15 +281,37 @@ private fun AddIdeaButton(
             style =
                 TextStyle(
                     color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = FutabaTypography.bodySmall.fontSize,
+                    fontSize = if (wide) FutabaTypography.bodySmall.fontSize else 15.sp,
                 ),
             maxLines = 1,
         )
+        if (wide) {
+            Image(
+                provider = ImageProvider(R.drawable.ic_widget_add),
+                contentDescription = null,
+                modifier = GlanceModifier.size(24.dp),
+                colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
+            )
+        } else {
+            LargeAddIcon()
+        }
+    }
+}
+
+@Composable
+private fun LargeAddIcon(modifier: GlanceModifier = GlanceModifier) {
+    Box(
+        modifier =
+            modifier.size(36.dp).background(
+                ImageProvider(R.drawable.widget_rounded_background),
+                colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         Image(
             provider = ImageProvider(R.drawable.ic_widget_add),
             contentDescription = null,
-            modifier = GlanceModifier.size(24.dp),
-            colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
+            modifier = GlanceModifier.size(18.dp),
         )
     }
 }
@@ -260,31 +322,28 @@ private fun RecentIdeas(
     emptyLabel: String,
     modifier: GlanceModifier = GlanceModifier,
 ) {
-    Column(
-        modifier = modifier.clickable(actionStartActivity<MainActivity>()),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (snapshot?.previews?.isEmpty() == true) {
-            Text(text = emptyLabel, style = widgetSecondaryText(), maxLines = 1)
-        }
-        snapshot?.previews.orEmpty().forEach { preview ->
-            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(text = preview.time, style = widgetSecondaryText(), maxLines = 1)
-                Text(
-                    text = preview.text,
-                    modifier = GlanceModifier.defaultWeight().padding(start = 8.dp),
-                    style =
-                        TextStyle(
-                            color = GlanceTheme.colors.onBackground,
-                            fontSize = FutabaTypography.bodyMedium.fontSize,
-                        ),
-                    maxLines = 1,
-                )
+    Box(modifier = modifier.clickable(actionStartActivity<MainActivity>())) {
+        // Keep a 48 dp tap target even for one line, while letting scaled text grow.
+        Spacer(GlanceModifier.height(TouchTargetHeight))
+        Column(modifier = GlanceModifier.fillMaxWidth()) {
+            val secondaryText = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 13.sp)
+            if (snapshot?.previews?.isEmpty() == true) {
+                Text(text = emptyLabel, style = secondaryText, maxLines = 1)
+            }
+            snapshot?.previews.orEmpty().forEachIndexed { index, preview ->
+                if (index > 0) {
+                    Spacer(GlanceModifier.height(4.dp))
+                }
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = preview.time, style = secondaryText, maxLines = 1)
+                    Text(
+                        text = preview.text,
+                        modifier = GlanceModifier.defaultWeight().padding(start = 8.dp),
+                        style = TextStyle(color = GlanceTheme.colors.onBackground, fontSize = 13.sp),
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
 }
-
-@Composable
-private fun widgetSecondaryText() =
-    TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = FutabaTypography.labelMedium.fontSize)
