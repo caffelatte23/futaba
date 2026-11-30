@@ -8,8 +8,8 @@ import org.junit.Test
 
 class CaptureWidgetSizeTest {
     @Test
-    fun `uses one wide layout even at the shortest supported wide size`() {
+    fun `uses three responsive sizes`() {
         assertThat(CaptureWidget().sizeMode)
-            .isEqualTo(SizeMode.Responsive(setOf(DpSize(40.dp, 40.dp), DpSize(180.dp, 88.dp))))
+            .isEqualTo(SizeMode.Responsive(setOf(DpSize(40.dp, 40.dp), DpSize(180.dp, 40.dp), DpSize(224.dp, 110.dp))))
     }
 }
