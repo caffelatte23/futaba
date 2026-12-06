@@ -7,6 +7,17 @@ import androidx.glance.material3.ColorProviders
 
 internal val FutabaWidgetColors = ColorProviders(light = LightScheme, dark = DarkScheme)
 
+internal val FutabaRecallWidgetColors =
+    ColorProviders(
+        light = LightScheme,
+        dark =
+            DarkScheme.copy(
+                primary = FutabaColors.DarkRecallAccent,
+                onBackground = FutabaColors.DarkRecallText,
+                onSurfaceVariant = FutabaColors.DarkRecallSecondaryText,
+            ),
+    )
+
 @Composable
 fun FutabaTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),

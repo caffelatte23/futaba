@@ -72,4 +72,10 @@
     <string name="trash_restore_hint">で元に戻す</string>
     <string name="trash_delete_hint">で完全に削除</string>
     <string name="trash_delete_failed">完全に削除できませんでした</string>
+    <string name="recall_widget_name">むかしのメモ</string>
+    <string name="recall_widget_refresh">別のメモを出す</string>
+    <string name="recall_widget_age">%1$d日前</string>
+    <string name="recall_widget_date">%1$s · %2$s</string>
+    <string name="recall_widget_empty_short">30日より前のメモが、ここに1件ずつ出ます。</string>
+    <string name="recall_widget_empty">30日より前のメモが、ここに1件ずつ出ます。\n書いたまま忘れていたアイデアを見返せます。</string>
 </resources>

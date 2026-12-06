@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntry
@@ -68,8 +71,21 @@ internal fun <T : Any> FutabaNavHost(
 }
 
 @Composable
-fun FutabaNavDisplay(modifier: Modifier = Modifier) {
+fun FutabaNavDisplay(
+    modifier: Modifier = Modifier,
+    requestedNoteId: String? = null,
+    onConsumeNoteRequest: () -> Unit = {},
+) {
     val backStack = rememberNavBackStack(Stream())
+    val consumeNoteRequest by rememberUpdatedState(onConsumeNoteRequest)
+    if (requestedNoteId != null) {
+        LaunchedEffect(requestedNoteId) {
+            val detail = Detail(requestedNoteId)
+            val existing = backStack.lastIndexOf(detail)
+            if (existing < 0) backStack.add(detail) else backStack.subList(existing + 1, backStack.size).clear()
+            consumeNoteRequest()
+        }
+    }
     FutabaNavHost(
         backStack = backStack,
         modifier = modifier,
@@ -90,7 +106,6 @@ fun FutabaNavDisplay(modifier: Modifier = Modifier) {
                         },
                     )
                 }
-                // Placeholders: Tasks 8-13 replace these with real screens.
                 entry<Detail> { key -> DetailScreen(key.noteId, onBack = { backStack.removeLastOrNull() }) }
                 entry<Search> {
                     SearchScreen(

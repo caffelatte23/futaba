@@ -24,4 +24,9 @@ object FutabaColors {
     val DarkOnChip = Color(0xFFF5D98A)
     val LightChip = Color(0xFFFBEFC4)
     val LightOnChip = Color(0xFF5A4500)
+    val DarkRecallAccent = Color(0xFFF5C95C)
+    val DarkRecallText = Color(0xFFECECE6)
+    val DarkRecallSecondaryText = Color(0xFFA3A39C)
+    val DarkRecallLabelBackground = Color(0xFF3A331D)
+    val DarkRecallLabelText = Color(0xFFF5D98A)
 }
