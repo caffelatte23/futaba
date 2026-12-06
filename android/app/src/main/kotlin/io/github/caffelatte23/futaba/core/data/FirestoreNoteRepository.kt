@@ -15,6 +15,7 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
+import io.github.caffelatte23.futaba.core.domain.distinctLabelNames
 import io.github.caffelatte23.futaba.core.domain.parseHashtags
 import io.github.caffelatte23.futaba.core.domain.resolveLabels
 import io.github.caffelatte23.futaba.core.model.Label
@@ -108,8 +109,9 @@ private fun planLabels(
     user: DocumentReference,
     existing: List<Label>,
     text: String,
+    extraNames: List<String> = emptyList(),
 ): LabelPlan {
-    val resolved = resolveLabels(parseHashtags(text), existing)
+    val resolved = resolveLabels(distinctLabelNames(parseHashtags(text) + extraNames), existing)
     if (resolved.newNames.size > MAX_NEW_LABELS_PER_WRITE) {
         Log.w(TAG, "ignoring ${resolved.newNames.size - MAX_NEW_LABELS_PER_WRITE} new labels over the cap")
     }
@@ -303,11 +305,12 @@ class FirestoreNoteRepository
         override fun add(
             text: String,
             extraLabelIds: List<String>,
+            newLabelNames: List<String>,
         ): String {
             val uid = auth.uid.value
             val id = uid?.let { userDoc(it).collection("notes").document().id } ?: UUID.randomUUID().toString()
             enqueue("add", uid) { user ->
-                val plan = planLabels(user, user.cachedLabels(), text)
+                val plan = planLabels(user, user.cachedLabels(), text, newLabelNames)
                 val labelIds = (plan.ids + extraLabelIds.filter { it in plan.known }).distinct()
                 val now = Instant.now().toTimestamp()
                 val fields =

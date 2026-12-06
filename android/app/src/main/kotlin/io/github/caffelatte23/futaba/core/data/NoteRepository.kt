@@ -35,10 +35,14 @@ interface NoteRepository {
     /** Number of notes with unsent local writes. */
     val pendingWrites: Flow<Int>
 
-    /** Parses `#labels` in [text] (reusing existing ones case-insensitively), creates the rest; returns the id. */
+    /**
+     * Parses `#labels` in [text] plus [newLabelNames] (reusing existing ones case-insensitively, creating the
+     * rest) and also attaches [extraLabelIds] that still exist; returns the id.
+     */
     fun add(
         text: String,
         extraLabelIds: List<String> = emptyList(),
+        newLabelNames: List<String> = emptyList(),
     ): String
 
     /** Replaces text; labels become the text's `#` labels plus the note's manually attached ones. */

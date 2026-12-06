@@ -83,6 +83,7 @@ fun StreamScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val selecting = state.selection.isNotEmpty()
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
     // The field is (re)created only after the draft is hydrated, starting from the current draft.
     val composer = remember(viewModel, state.draftLoaded) { viewModel.newComposer(state.draftLoaded) }
     ComposerEffects(
@@ -151,8 +152,31 @@ fun StreamScreen(
             )
             SnackbarHost(snackbar)
             // Hidden (not just disabled) while selecting: no IME or stray send competes with the bulk actions.
-            if (!selecting) StreamComposer(composer, state) { viewModel.sendComposer(composer) }
+            if (!selecting) {
+                val labels =
+                    ComposerLabels(
+                        picked = state.picked,
+                        names = state.labelNames,
+                        onOpen = { pickerOpen = true },
+                        onRemove = { viewModel.unpick(it, composer) },
+                    )
+                StreamComposer(composer, state, labels) { viewModel.sendComposer(composer) }
+            }
         }
+    }
+    if (pickerOpen && !selecting) {
+        ComposerLabelPicker(
+            choices =
+                remember(
+                    state.labels,
+                    state.usage,
+                    state.picked,
+                ) { PickerChoices(state.labels, state.usage, state.picked) },
+            onToggle = { p ->
+                if (p in state.picked) viewModel.unpick(p, composer) else viewModel.pick(p, composer)
+            },
+            onDismiss = { pickerOpen = false },
+        )
     }
     state.sheet?.let { LabelSheet(LabelSheetContent(state.selectedNotes, state.labels), it, viewModel.labelSheet) }
 }

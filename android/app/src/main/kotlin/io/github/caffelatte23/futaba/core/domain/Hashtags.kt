@@ -19,6 +19,12 @@ fun parseHashtags(text: String): List<String> {
         .toList()
 }
 
+/** Joins label names from several sources, dropping repeats the way `#` parsing does (case-insensitive). */
+fun distinctLabelNames(names: List<String>): List<String> {
+    val seen = TreeSet(String.CASE_INSENSITIVE_ORDER)
+    return names.filter { seen.add(it) }
+}
+
 fun resolveLabels(
     names: List<String>,
     existing: List<Label>,

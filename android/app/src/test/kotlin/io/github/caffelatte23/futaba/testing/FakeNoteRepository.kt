@@ -4,6 +4,7 @@ import io.github.caffelatte23.futaba.core.data.DEFAULT_LABEL_COLOR
 import io.github.caffelatte23.futaba.core.data.DeletedLabel
 import io.github.caffelatte23.futaba.core.data.DuplicateLabelNameException
 import io.github.caffelatte23.futaba.core.data.NoteRepository
+import io.github.caffelatte23.futaba.core.domain.distinctLabelNames
 import io.github.caffelatte23.futaba.core.domain.parseHashtags
 import io.github.caffelatte23.futaba.core.domain.resolveLabels
 import io.github.caffelatte23.futaba.core.model.Label
@@ -42,8 +43,11 @@ class FakeNoteRepository(
 
     private fun newId() = "id${nextId++}"
 
-    private fun resolveIds(text: String): List<String> {
-        val resolved = resolveLabels(parseHashtags(text), labelState.value)
+    private fun resolveIds(
+        text: String,
+        extraNames: List<String> = emptyList(),
+    ): List<String> {
+        val resolved = resolveLabels(distinctLabelNames(parseHashtags(text) + extraNames), labelState.value)
         return resolved.existingIds + resolved.newNames.map(::createLabelNow)
     }
 
@@ -55,10 +59,11 @@ class FakeNoteRepository(
     override fun add(
         text: String,
         extraLabelIds: List<String>,
+        newLabelNames: List<String>,
     ): String {
         val id = newId()
         val now = clock()
-        val labelIds = (resolveIds(text) + extraLabelIds.filter(::isKnown)).distinct()
+        val labelIds = (resolveIds(text, newLabelNames) + extraLabelIds.filter(::isKnown)).distinct()
         noteState.update { listOf(Note(id, text, labelIds, false, now, now, null)) + it }
         return id
     }

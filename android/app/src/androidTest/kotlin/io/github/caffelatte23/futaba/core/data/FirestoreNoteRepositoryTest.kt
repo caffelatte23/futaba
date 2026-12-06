@@ -139,6 +139,16 @@ class FirestoreNoteRepositoryTest {
     }
 
     @Test
+    fun addResolvesNewLabelNamesTogetherWithHashtags() {
+        repo.add("idea #Work", newLabelNames = listOf("work", "Other"))
+
+        val notes = repo.notes.await { it.size == 1 && it.single().labelIds.size == 2 }
+        val labels = repo.labels.await { it.size == 2 }
+        assertThat(labels.map { it.name.lowercase() }).containsExactly("work", "other")
+        assertThat(notes.single().labelIds).containsExactlyElementsIn(labels.map { it.id })
+    }
+
+    @Test
     fun updateTextRightAfterSetLabelsKeepsManualLabel() {
         val id = repo.add("t #Foo")
         val manual = runBlocking { repo.createLabel("Manual") }
