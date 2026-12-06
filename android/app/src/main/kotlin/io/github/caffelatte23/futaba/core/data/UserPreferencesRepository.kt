@@ -35,6 +35,7 @@ class UserPreferencesRepository
         /** The account the saved picks belong to; they are dropped for anyone else. */
         val draftPickedOwner: Flow<String?> = dataStore.data.map { it[DRAFT_PICKED_OWNER] }
         val openKeyboardOnLaunch: Flow<Boolean> = dataStore.data.map { it[OPEN_KEYBOARD] ?: true }
+        internal val storedRecallNoteId: Flow<String?> = dataStore.data.map { it[RECALL_NOTE_ID] }
         val theme: Flow<ThemeMode> =
             dataStore.data.map { prefs ->
                 ThemeMode.entries.firstOrNull { it.name == prefs[THEME] } ?: ThemeMode.System

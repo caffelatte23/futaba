@@ -51,8 +51,12 @@ import io.github.caffelatte23.futaba.core.designsystem.FutabaRecallWidgetColors
 import io.github.caffelatte23.futaba.core.designsystem.FutabaTypography
 import io.github.caffelatte23.futaba.core.designsystem.RecallWidgetBodySize
 import io.github.caffelatte23.futaba.core.designsystem.RecallWidgetEmptySize
+import io.github.caffelatte23.futaba.core.domain.isRecallCandidate
 import io.github.caffelatte23.futaba.core.model.Note
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
@@ -76,11 +80,11 @@ class RecallWidget : GlanceAppWidget() {
     ) {
         provideContent {
             val wide = LocalSize.current == WideSize
-            val snapshot by produceState<RecallSnapshot?>(initialValue = null, key1 = currentState(RefreshVersion)) {
-                value = recallSnapshot(context, wide)
+            val display by produceState(initialValue = RecallDisplay(), key1 = currentState(RefreshVersion)) {
+                recallDisplays(context, wide).collect { value = it }
             }
             GlanceTheme(colors = FutabaRecallWidgetColors) {
-                RecallContent(snapshot, wide)
+                RecallContent(display, wide)
             }
         }
     }
@@ -111,41 +115,84 @@ private data class RecallSnapshot(
     val label: String?,
 )
 
-private suspend fun recallSnapshot(
+internal data class RecallSelection(
+    val note: Note?,
+    val loaded: Boolean,
+)
+
+internal fun recallSelections(
+    notes: Flow<List<Note>>,
+    storedPick: suspend () -> Note?,
+    pick: suspend (List<Note>) -> Note?,
+): Flow<RecallSelection> =
+    flow {
+        emit(RecallSelection(withTimeoutOrNull(NOTES_TIMEOUT_MS) { storedPick() }, loaded = false))
+        val loaded = withTimeoutOrNull(NOTES_TIMEOUT_MS) { RecallSelection(pick(notes.first()), loaded = true) }
+        if (loaded != null) emit(loaded)
+    }
+
+private data class RecallDisplay(
+    val snapshot: RecallSnapshot? = null,
+    val showEmpty: Boolean = false,
+)
+
+private fun recallDisplays(
     context: Context,
     wide: Boolean,
-): RecallSnapshot? {
+): Flow<RecallDisplay> {
     val entryPoint = EntryPointAccessors.fromApplication<WidgetEntryPoint>(context)
     val repository = entryPoint.noteRepository()
+    val preferences = entryPoint.userPreferencesRepository()
     val now = Instant.now()
     val zone = ZoneId.systemDefault()
-    val note =
-        withTimeoutOrNull(NOTES_TIMEOUT_MS) {
-            entryPoint.userPreferencesRepository().recallNote(repository.notes.first(), now, zone)
-        } ?: return null
-    val created = note.createdAt.atZone(zone).toLocalDate()
-    val days = ChronoUnit.DAYS.between(created, now.atZone(zone).toLocalDate())
-    val age = context.getString(R.string.recall_widget_age, days)
-    val dateText = if (wide) age else context.getString(R.string.recall_widget_date, RecallDate.format(created), age)
-    val label =
-        if (!wide && note.labelIds.isNotEmpty()) {
-            withTimeoutOrNull(NOTES_TIMEOUT_MS) {
-                repository.labels
-                    .first()
-                    .firstOrNull { it.id in note.labelIds }
-                    ?.name
-            }
-        } else {
-            null
+
+    return recallSelections(
+        repository.notes,
+        storedPick = {
+            preferences.storedRecallNoteId
+                .first()
+                ?.let { entryPoint.firestoreNoteRepository().cachedNote(it) }
+                ?.takeIf { it.isRecallCandidate(now.atZone(zone).toLocalDate(), zone) }
+        },
+        pick = { preferences.recallNote(it, now, zone) },
+    ).map { (note, loaded) ->
+        if (note == null) {
+            return@map RecallDisplay(showEmpty = loaded)
         }
-    return RecallSnapshot(note, dateText, label)
+        val created = note.createdAt.atZone(zone).toLocalDate()
+        val days = ChronoUnit.DAYS.between(created, now.atZone(zone).toLocalDate())
+        val age = context.getString(R.string.recall_widget_age, days)
+        val dateText =
+            if (wide) {
+                age
+            } else {
+                context.getString(
+                    R.string.recall_widget_date,
+                    RecallDate.format(created),
+                    age,
+                )
+            }
+        val label =
+            if (loaded && !wide && note.labelIds.isNotEmpty()) {
+                withTimeoutOrNull(NOTES_TIMEOUT_MS) {
+                    repository.labels
+                        .first()
+                        .firstOrNull { it.id in note.labelIds }
+                        ?.name
+                }
+            } else {
+                null
+            }
+        RecallDisplay(RecallSnapshot(note, dateText, label))
+    }
 }
 
 @Composable
 private fun RecallContent(
-    snapshot: RecallSnapshot?,
+    display: RecallDisplay,
     wide: Boolean,
 ) {
+    val snapshot = display.snapshot
     val root =
         GlanceModifier.fillMaxSize().appWidgetBackground().background(
             ImageProvider(R.drawable.widget_recall_background),
@@ -153,7 +200,7 @@ private fun RecallContent(
         )
     when {
         snapshot == null -> {
-            EmptyRecall(wide, root)
+            RecallPlaceholder(wide, display.showEmpty, root)
         }
 
         wide -> {
@@ -285,23 +332,26 @@ private fun RecallRefresh(noteId: String) {
 }
 
 @Composable
-private fun EmptyRecall(
+private fun RecallPlaceholder(
     wide: Boolean,
+    showEmpty: Boolean,
     modifier: GlanceModifier = GlanceModifier,
 ) {
     Column(
         modifier = modifier.padding(horizontal = 16.dp, vertical = if (wide) 0.dp else 14.dp),
         verticalAlignment = if (wide) Alignment.CenterVertically else Alignment.Top,
     ) {
-        if (!wide) {
+        if (!wide || !showEmpty) {
             RecallHeader()
-            Spacer(GlanceModifier.height(10.dp))
         }
-        val textId = if (wide) R.string.recall_widget_empty_short else R.string.recall_widget_empty
-        Text(
-            text = LocalContext.current.getString(textId),
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = RecallWidgetEmptySize),
-            maxLines = if (wide) 2 else 3,
-        )
+        if (showEmpty) {
+            if (!wide) Spacer(GlanceModifier.height(10.dp))
+            val textId = if (wide) R.string.recall_widget_empty_short else R.string.recall_widget_empty
+            Text(
+                text = LocalContext.current.getString(textId),
+                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = RecallWidgetEmptySize),
+                maxLines = if (wide) 2 else 3,
+            )
+        }
     }
 }

@@ -35,7 +35,7 @@ internal fun pickRecall(
     return pool.randomOrNull(random)
 }
 
-private fun Note.isRecallCandidate(
+internal fun Note.isRecallCandidate(
     today: LocalDate,
     zone: ZoneId,
 ): Boolean = deletedAt == null && createdAt.atZone(zone).toLocalDate().isBefore(today.minusDays(RECALL_AGE_DAYS))

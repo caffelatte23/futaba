@@ -54,6 +54,7 @@ import dagger.hilt.components.SingletonComponent
 import io.github.caffelatte23.futaba.EXTRA_FOCUS_COMPOSER
 import io.github.caffelatte23.futaba.MainActivity
 import io.github.caffelatte23.futaba.R
+import io.github.caffelatte23.futaba.core.data.FirestoreNoteRepository
 import io.github.caffelatte23.futaba.core.data.NoteRepository
 import io.github.caffelatte23.futaba.core.data.UserPreferencesRepository
 import io.github.caffelatte23.futaba.core.designsystem.FutabaColors
@@ -94,6 +95,8 @@ internal const val NOTES_TIMEOUT_MS = 2_000L
 @InstallIn(SingletonComponent::class)
 internal interface WidgetEntryPoint {
     fun noteRepository(): NoteRepository
+
+    fun firestoreNoteRepository(): FirestoreNoteRepository
 
     fun userPreferencesRepository(): UserPreferencesRepository
 }
