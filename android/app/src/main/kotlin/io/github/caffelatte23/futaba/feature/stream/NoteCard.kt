@@ -3,7 +3,6 @@ package io.github.caffelatte23.futaba.feature.stream
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -27,8 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.caffelatte23.futaba.R
-import io.github.caffelatte23.futaba.core.designsystem.FutabaColors
 import io.github.caffelatte23.futaba.core.designsystem.FutabaMono
+import io.github.caffelatte23.futaba.core.designsystem.LocalLinkRowColors
 import io.github.caffelatte23.futaba.core.domain.LinkPreview
 import io.github.caffelatte23.futaba.core.domain.linkPreview
 import io.github.caffelatte23.futaba.core.model.Note
@@ -95,17 +94,15 @@ fun LinkRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(
-                    if (isSystemInDarkTheme()) FutabaColors.DarkLinkRow else FutabaColors.LightLinkRow,
-                    RoundedCornerShape(12.dp),
-                ).padding(horizontal = 12.dp, vertical = 10.dp),
+                .background(LocalLinkRowColors.current.background, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(
             painterResource(R.drawable.ic_link),
             contentDescription = null,
             modifier = Modifier.padding(top = 2.dp).size(18.dp),
-            tint = MaterialTheme.colorScheme.tertiary,
+            tint = LocalLinkRowColors.current.secondary,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -117,7 +114,7 @@ fun LinkRow(
             Text(
                 preview.domain,
                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = FutabaMono),
-                color = MaterialTheme.colorScheme.tertiary,
+                color = LocalLinkRowColors.current.secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

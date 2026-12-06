@@ -35,6 +35,7 @@ import java.time.Instant
 private const val HOST = "10.0.2.2"
 private const val PROJECT = "demo-futaba"
 private const val TIMEOUT_MS = 15_000L
+private const val POLL_MS = 50L
 private const val HTTP_TIMEOUT_MS = 5_000
 private val HTTP_OK = 200..299
 
@@ -46,7 +47,7 @@ class FirestoreNoteRepositoryTest {
     @Suppress("InjectDispatcher") // test scope; nothing to inject
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var repo: FirestoreNoteRepository
-    private val links = mutableListOf<Pair<String, String>>()
+    private val links = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
     @Before
     fun setUp() =
@@ -122,6 +123,10 @@ class FirestoreNoteRepositoryTest {
     fun linkTargetReadsTheServerCopyAfterPendingWrites() {
         val id = repo.add("memo https://example.com/a")
         val uid = auth.currentUser!!.uid
+        // The save is queued; production work starts only after it was submitted (the scheduler callback).
+        val deadline = System.currentTimeMillis() + TIMEOUT_MS
+        while (links.none { it.first == id } && System.currentTimeMillis() < deadline) Thread.sleep(POLL_MS)
+        assertThat(links.map { it.first }).contains(id)
         runBlocking {
             assertThat(withTimeout(TIMEOUT_MS) { repo.linkTarget(uid, id) }).isEqualTo("https://example.com/a")
             assertThat(repo.linkTarget("someone-else", id)).isNull()

@@ -11,6 +11,16 @@ class ThemeTest {
     }
 
     @Test
+    fun linkRowColorsFollowTheResolvedAppTheme() {
+        assertThat(
+            linkRowColors(darkTheme = true),
+        ).isEqualTo(LinkRowColors(FutabaColors.DarkLinkRow, FutabaColors.DarkLinkSecondary))
+        assertThat(
+            linkRowColors(darkTheme = false),
+        ).isEqualTo(LinkRowColors(FutabaColors.LightLinkRow, FutabaColors.LightLinkSecondary))
+    }
+
+    @Test
     fun darkSchemeUsesAccentForContainer() {
         assertThat(DarkScheme.primaryContainer).isEqualTo(FutabaColors.Accent)
         assertThat(DarkScheme.onPrimaryContainer).isEqualTo(DarkScheme.onPrimary)

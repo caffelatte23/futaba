@@ -7,6 +7,7 @@ import java.net.InetAddress
 import java.net.URL
 import java.nio.charset.Charset
 import java.util.Timer
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.timerTask
 
@@ -54,9 +55,9 @@ private val namedEntities =
         "ndash" to "–",
     )
 
-// Ranges that are not globally routable (IANA special-purpose registries), as "address/prefix-bits".
-private val blockedRanges =
-    listOf(
+// IPv4 ranges that are not globally routable (IANA special-purpose registry), as "address/prefix-bits".
+private val blockedV4 =
+    cidrs(
         "0.0.0.0/8",
         "10.0.0.0/8",
         "100.64.0.0/10",
@@ -71,14 +72,14 @@ private val blockedRanges =
         "203.0.113.0/24",
         "224.0.0.0/4",
         "240.0.0.0/4",
-        "::/128",
-        "::1/128",
-        "fc00::/7",
-        "fe80::/10",
-        "fec0::/10",
-        "ff00::/8",
-        "2001:db8::/32",
-    ).map { range ->
+    )
+
+// IPv6 is an allowlist: global unicast 2000::/3 minus the special-purpose blocks inside it.
+private val allowedV6 = cidrs("2000::/3")
+private val blockedV6 = cidrs("2001::/23", "2001:db8::/32", "3fff::/20", "2002::/16")
+
+private fun cidrs(vararg ranges: String) =
+    ranges.map { range ->
         val (address, bits) = range.split('/')
         InetAddress.getByName(address).address to bits.toInt()
     }
@@ -103,7 +104,11 @@ fun isPublicAddress(address: InetAddress): Boolean {
         bytes.size == IPV6_BYTES && bytes.take(MAPPED_ZERO_BYTES).all { it == 0.toByte() } &&
             bytes[MAPPED_ZERO_BYTES] == (-1).toByte() && bytes[MAPPED_ZERO_BYTES + 1] == (-1).toByte()
     val effective = if (mapped) bytes.copyOfRange(IPV6_BYTES - IPV4_BYTES, IPV6_BYTES) else bytes
-    return blockedRanges.none { inRange(effective, it) }
+    return if (effective.size == IPV4_BYTES) {
+        blockedV4.none { inRange(effective, it) }
+    } else {
+        allowedV6.any { inRange(effective, it) } && blockedV6.none { inRange(effective, it) }
+    }
 }
 
 /** Only https, and only to hosts whose addresses are all globally routable. */
@@ -126,11 +131,18 @@ class LinkTitleFetcher(
         try {
             val deadline = System.nanoTime() + totalMs * NANOS_PER_MS
             val inFlight = AtomicReference<HttpURLConnection?>()
+            val expired = AtomicBoolean(false)
             // The watchdog cancels a blocked connect/header/body read, which per-read timeouts cannot bound.
             val watchdog = Timer(true)
-            watchdog.schedule(timerTask { inFlight.get()?.disconnect() }, totalMs)
+            watchdog.schedule(
+                timerTask {
+                    expired.set(true)
+                    inFlight.get()?.disconnect()
+                },
+                totalMs,
+            )
             try {
-                follow(URL(url), deadline, inFlight).takeIf { System.nanoTime() < deadline }
+                follow(URL(url), deadline, inFlight, expired).takeIf { !expired.get() && System.nanoTime() < deadline }
             } finally {
                 watchdog.cancel()
             }
@@ -142,14 +154,15 @@ class LinkTitleFetcher(
         start: URL,
         deadline: Long,
         inFlight: AtomicReference<HttpURLConnection?>,
+        expired: AtomicBoolean,
     ): String? {
         var next: URL? = start
         var result: String? = null
         var hops = 0
         while (next != null && hops <= MAX_REDIRECTS) {
             // The address lookup cannot be interrupted, so the budget is checked before and after it.
-            val allowed = System.nanoTime() < deadline && validate(next) && System.nanoTime() < deadline
-            val step = if (allowed) hop(next, deadline, inFlight) else Hop.Done(null)
+            val allowed = !expired.get() && validate(next) && !expired.get() && System.nanoTime() < deadline
+            val step = if (allowed) hop(next, deadline, inFlight, expired) else Hop.Done(null)
             next = (step as? Hop.Redirect)?.to
             result = (step as? Hop.Done)?.title
             hops++
@@ -171,6 +184,7 @@ class LinkTitleFetcher(
         url: URL,
         deadline: Long,
         inFlight: AtomicReference<HttpURLConnection?>,
+        expired: AtomicBoolean,
     ): Hop {
         val left = ((deadline - System.nanoTime()) / NANOS_PER_MS).toInt().coerceAtMost(timeoutMs)
         if (left <= 0) return Hop.Done(null)
@@ -184,10 +198,10 @@ class LinkTitleFetcher(
             connection.setRequestProperty("Accept", "text/html,application/xhtml+xml")
             val code = connection.responseCode
             val location = connection.getHeaderField("Location")
-            if (location != null && code in REDIRECTS) {
-                Hop.Redirect(URL(url, location))
-            } else {
-                Hop.Done(readTitle(connection, code, deadline))
+            when {
+                expired.get() -> Hop.Done(null)
+                location != null && code in REDIRECTS -> Hop.Redirect(URL(url, location))
+                else -> Hop.Done(readTitle(connection, code, deadline))
             }
         } finally {
             inFlight.set(null)

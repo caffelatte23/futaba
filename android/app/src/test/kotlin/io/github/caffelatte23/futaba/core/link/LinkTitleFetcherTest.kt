@@ -175,14 +175,32 @@ class LinkTitleFetcherTest {
                 "fc00::1",
                 "ff02::1",
                 "2001:db8::1",
+                "100::1",
+                "3fff::1",
+                "3fff:fff::1",
+                "2001::1",
+                "2001:1ff::1",
+                "2002::1",
+                "4000::1",
+                "1fff::1",
                 "::ffff:100.64.0.1",
                 "::ffff:10.0.0.1",
                 "::ffff:127.0.0.1",
                 "::ffff:192.0.2.1",
             )
         blocked.forEach { assertThat(isPublicAddress(InetAddress.getByName(it))).isFalse() }
-        listOf("93.184.216.34", "8.8.8.8", "100.63.255.255", "100.128.0.1", "198.20.0.1", "2606:4700:4700::1111")
-            .forEach { assertThat(isPublicAddress(InetAddress.getByName(it))).isTrue() }
+        listOf(
+            "93.184.216.34",
+            "8.8.8.8",
+            "100.63.255.255",
+            "100.128.0.1",
+            "198.20.0.1",
+            "2606:4700:4700::1111",
+            "2001:200::1",
+            "2a00:1450::1",
+            "2000::1",
+            "3ffe::1",
+        ).forEach { assertThat(isPublicAddress(InetAddress.getByName(it))).isTrue() }
     }
 
     @Test
