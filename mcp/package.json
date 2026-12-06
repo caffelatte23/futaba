@@ -8,11 +8,12 @@
     "login": "node src/index.ts login"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "firebase": "^12.19.0"
   },
   "devDependencies": {
     "@caffelatte23/oxc-config": "0.1.0",
+    "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^26.6.10",
     "oxlint": "^1.95.0",
     "typescript": "^5.9.3",
