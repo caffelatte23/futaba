@@ -31,10 +31,13 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+// Fixed height: a content-sized sheet re-anchors (slides) whenever typing changes the row count.
 private const val SHEET_HEIGHT_FRACTION = 0.6f
 
 // Header + field + one 56dp row + spacing; keeps rows visible when the IME shrinks the space.
 private val SHEET_MIN_HEIGHT = 232.dp
+
+private fun Modifier.sheetSize() = heightIn(min = SHEET_MIN_HEIGHT).fillMaxHeight(SHEET_HEIGHT_FRACTION)
 
 /**
  * Swipe, scrim and Back apply the staged choices like 完了; キャンセル discards them.
@@ -69,14 +72,8 @@ fun LabelSheet(
     ) {
         // Handle Back at the press, before Material's asynchronous hide can outlive a veto.
         BackHandler(onBack = session::finish)
-        // Fixed height: a content-sized sheet re-anchors (slides) whenever typing changes the row count.
         Column(
-            Modifier
-                .heightIn(
-                    min = SHEET_MIN_HEIGHT,
-                ).fillMaxHeight(SHEET_HEIGHT_FRACTION)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp),
+            Modifier.sheetSize().navigationBarsPadding().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
