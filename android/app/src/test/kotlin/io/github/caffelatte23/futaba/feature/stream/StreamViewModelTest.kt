@@ -333,6 +333,121 @@ class StreamViewModelTest {
         }
 
     @Test
+    fun explicitPickSurvivesLabelViewRoundTrip() =
+        runTest {
+            val id = repo.createLabel("仕事")
+            val all = vm()
+            all.state.test {
+                advanceUntilIdle()
+                all.onDraftChange("idea")
+                all.pick(PickedLabel.Existing(id))
+                all.flushDraft(null)
+                advanceUntilIdle()
+                cancelAndIgnoreRemainingEvents()
+            }
+            val view = vm(NoteFilter.ByLabel(id))
+            view.state.test {
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).containsExactly(PickedLabel.Existing(id))
+                view.onDraftChange("idea edited")
+                view.flushDraft(null)
+                advanceUntilIdle()
+                cancelAndIgnoreRemainingEvents()
+            }
+            vm().state.test {
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).containsExactly(PickedLabel.Existing(id))
+            }
+        }
+
+    @Test
+    fun seededViewLabelIsNotSavedAndCanBeRemoved() =
+        runTest {
+            val id = repo.createLabel("仕事")
+            val view = vm(NoteFilter.ByLabel(id))
+            view.state.test {
+                advanceUntilIdle()
+                view.unpick(PickedLabel.Existing(id))
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                view.onDraftChange("idea")
+                assertThat(view.send("idea")).isTrue()
+                assertThat(
+                    repo.notes
+                        .first()
+                        .single()
+                        .labelIds,
+                ).isEmpty()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun pendingPicksDoNotCrossAccounts() =
+        runTest {
+            val first = vm()
+            first.state.test {
+                advanceUntilIdle()
+                first.onDraftChange("idea")
+                first.pick(PickedLabel.New("secret"))
+                first.flushDraft(null)
+                advanceUntilIdle()
+                uid.value = "u2"
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                cancelAndIgnoreRemainingEvents()
+            }
+            advanceUntilIdle()
+            restartedVm().state.test {
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).isEmpty()
+            }
+        }
+
+    @Test
+    fun picksFromAnotherAccountOnDiskAreDroppedOnRestore() =
+        runTest {
+            val first = vm()
+            first.state.test {
+                advanceUntilIdle()
+                first.pick(PickedLabel.New("secret"))
+                first.flushDraft(null)
+                advanceUntilIdle()
+                cancelAndIgnoreRemainingEvents()
+            }
+            uid.value = "u2"
+            val restarted = restartedVm()
+            restarted.state.test {
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                restarted.onDraftChange("idea")
+                restarted.send("idea")
+                assertThat(repo.labels.first()).isEmpty()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun deletedPickedLabelDoesNotComeBackWithUndo() =
+        runTest {
+            val id = repo.createLabel("gone")
+            val vm = vm()
+            vm.state.test {
+                advanceUntilIdle()
+                vm.pick(PickedLabel.Existing(id))
+                val deleted = repo.deleteLabelForUndo(id)
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                repo.restoreLabel(deleted)
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                vm.flushDraft(null)
+                advanceUntilIdle()
+                assertThat(prefs.draftPicked.first()).isEmpty()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
     fun suggestionsAppearAfterHash() =
         runTest {
             repo.createLabel("アプリ案")

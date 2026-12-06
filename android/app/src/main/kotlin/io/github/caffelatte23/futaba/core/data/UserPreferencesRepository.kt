@@ -23,6 +23,9 @@ class UserPreferencesRepository
     ) {
         val draft: Flow<String> = dataStore.data.map { it[DRAFT] ?: "" }
         val draftPicked: Flow<List<PickedLabel>> = dataStore.data.map { decodePicked(it[DRAFT_PICKED]) }
+
+        /** The account the saved picks belong to; they are dropped for anyone else. */
+        val draftPickedOwner: Flow<String?> = dataStore.data.map { it[DRAFT_PICKED_OWNER] }
         val openKeyboardOnLaunch: Flow<Boolean> = dataStore.data.map { it[OPEN_KEYBOARD] ?: true }
         val theme: Flow<ThemeMode> =
             dataStore.data.map { prefs ->
@@ -33,10 +36,12 @@ class UserPreferencesRepository
         suspend fun setDraft(
             text: String,
             picked: List<PickedLabel> = emptyList(),
+            owner: String? = null,
         ) {
             dataStore.edit {
                 it[DRAFT] = text
                 it[DRAFT_PICKED] = encodePicked(picked)
+                if (owner == null) it.remove(DRAFT_PICKED_OWNER) else it[DRAFT_PICKED_OWNER] = owner
             }
         }
 
@@ -53,6 +58,7 @@ class UserPreferencesRepository
             val OPEN_KEYBOARD = booleanPreferencesKey("open_keyboard_on_launch")
             val THEME = stringPreferencesKey("theme")
             val DRAFT_PICKED = stringPreferencesKey("draft_picked")
+            val DRAFT_PICKED_OWNER = stringPreferencesKey("draft_picked_owner")
         }
     }
 

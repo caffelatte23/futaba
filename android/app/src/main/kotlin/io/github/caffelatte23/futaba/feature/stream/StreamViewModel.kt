@@ -118,7 +118,12 @@ class StreamViewModel
         }
 
         private val draft = MutableStateFlow("")
+
+        // Explicit picks only; a label view's own label is tracked apart (seeded) so it is never saved as a pick.
         private val picked = MutableStateFlow<List<PickedLabel>>(emptyList())
+        private val seeded = MutableStateFlow(true)
+        private var pickedOwner: String? = null
+        private val viewLabel = (filter as? NoteFilter.ByLabel)?.let { PickedLabel.Existing(it.labelId) }
 
         // Ids of the labels the user has, once loaded for the signed-in user; null while unknown.
         private val knownLabelIds = MutableStateFlow<Set<String>?>(null)
@@ -132,22 +137,31 @@ class StreamViewModel
                 uid.drop(1).collect {
                     selected.value = emptySet()
                     labelSheet.reset()
+                    if (loaded.value) dropForeignPicks(record = true)
                 }
             }
             viewModelScope.launch {
                 val intent =
                     drafts.latestIntent.value ?: run {
-                        val saved = DraftIntent(prefs.draft.first(), prefs.draftPicked.first(), 0L)
+                        val saved =
+                            DraftIntent(
+                                prefs.draft.first(),
+                                prefs.draftPicked.first(),
+                                prefs.draftPickedOwner.first(),
+                                0L,
+                            )
                         // A different ViewModel can register an intent while the disk read is suspended.
                         drafts.latestIntent.value ?: saved
                     }
                 draft.value = intent.text
-                picked.value = withViewLabel(intent.picked)
+                picked.value = intent.picked
+                pickedOwner = intent.pickedOwner
+                dropForeignPicks(record = false)
                 loaded.value = true
                 pendingDraft.collectLatest { pending ->
                     if (pending == null) return@collectLatest
                     delay(DRAFT_SAVE_DELAY_MS)
-                    drafts.write(pending.text, pending.seq, pending.picked)
+                    drafts.write(pending.text, pending.seq, pending.picked, pending.pickedOwner)
                 }
             }
         }
@@ -171,6 +185,11 @@ class StreamViewModel
             viewModelScope.launch {
                 labelsOrEmpty.collect { (labels, loaded) ->
                     knownLabelIds.value = if (loaded) labels.mapTo(HashSet(), Label::id) else null
+                    // A confirmed deletion removes the pick for good, so an undo cannot bring it back.
+                    if (loaded && this@StreamViewModel.loaded.value) {
+                        val live = livePicked(picked.value)
+                        if (live != picked.value) recordDraftWith(draft.value, live)
+                    }
                 }
             }
         }
@@ -191,10 +210,10 @@ class StreamViewModel
             combine(
                 notesOrEmpty,
                 labelsOrEmpty,
-                combine(draft, picked, ::Pair),
+                combine(draft, picked, seeded, ::Triple),
                 uid,
                 loaded,
-            ) { notesPair, (labels, labelsLoaded), (text, pickedNow), id, ready ->
+            ) { notesPair, (labels, labelsLoaded), (text, explicit, seed), id, ready ->
                 val (all, notesLoaded) = notesPair
                 val shown = filterNotes(all, filter)
                 val usage = labelUsage(all)
@@ -211,7 +230,7 @@ class StreamViewModel
                     canSend = text.isNotBlank() && id != null && (filter !is NoteFilter.ByLabel || labelViewReady),
                     draftLoaded = ready,
                     picked =
-                        pickedNow.filter { p ->
+                        effectivePicked(explicit, seed).filter { p ->
                             p !is PickedLabel.Existing || !labelsLoaded ||
                                 labels.any { it.id == p.id }
                         },
@@ -336,28 +355,45 @@ class StreamViewModel
 
         private fun recordDraft(text: String): DraftIntent = recordDraftWith(text, picked.value)
 
-        // A label view's own label is implied by the view, so it is not saved into the shared draft.
-        private fun withViewLabel(list: List<PickedLabel>) =
-            when (filter) {
-                is NoteFilter.ByLabel -> (listOf(PickedLabel.Existing(filter.labelId)) + list).distinct()
-                else -> list
-            }
+        private fun effectivePicked(
+            explicit: List<PickedLabel>,
+            seed: Boolean,
+        ) = ((if (seed) listOfNotNull(viewLabel) else emptyList()) + explicit).distinct()
 
         private fun livePicked(list: List<PickedLabel>): List<PickedLabel> {
             val known = knownLabelIds.value
             return if (known == null) list else list.filter { it !is PickedLabel.Existing || it.id in known }
         }
 
+        // Picks belong to the account that made them; another account must not inherit them (or create labels).
+        private fun dropForeignPicks(record: Boolean) {
+            val id = uid.value
+            if (id == null || pickedOwner == null || pickedOwner == id) return
+            pickedOwner = null
+            if (record) recordDraftWith(draft.value, emptyList()) else picked.value = emptyList()
+        }
+
         /** Chooses a label for the next note; saved with the draft text. */
         fun pick(
             label: PickedLabel,
             composer: ComposerState? = null,
-        ) = changePicked(composer) { (it + label).distinctBy { p -> (p as? PickedLabel.New)?.name?.lowercase() ?: p } }
+        ) = changePicked(composer) { explicit ->
+            // The view's own label is shown through `seeded`, never stored as an explicit pick.
+            if (label == viewLabel) {
+                seeded.value = true
+                explicit
+            } else {
+                (explicit + label).distinctBy { p -> (p as? PickedLabel.New)?.name?.lowercase() ?: p }
+            }
+        }
 
         fun unpick(
             label: PickedLabel,
             composer: ComposerState? = null,
-        ) = changePicked(composer) { it - label }
+        ) = changePicked(composer) { explicit ->
+            if (label == viewLabel) seeded.value = false
+            explicit - label
+        }
 
         private fun changePicked(
             composer: ComposerState?,
@@ -373,8 +409,8 @@ class StreamViewModel
             text: String,
             labels: List<PickedLabel>,
         ): DraftIntent {
-            val saved = (filter as? NoteFilter.ByLabel)?.let { labels - PickedLabel.Existing(it.labelId) } ?: labels
-            val intent = drafts.registerIntent(text, saved)
+            if (pickedOwner == null) pickedOwner = uid.value
+            val intent = drafts.registerIntent(text, labels, pickedOwner)
             draft.value = text
             picked.value = labels
             pendingDraft.value = intent
@@ -382,7 +418,7 @@ class StreamViewModel
         }
 
         private fun persistInAppScope(intent: DraftIntent) {
-            appScope.launch { drafts.write(intent.text, intent.seq, intent.picked) }
+            appScope.launch { drafts.write(intent.text, intent.seq, intent.picked, intent.pickedOwner) }
         }
 
         override fun onCleared() {
@@ -403,13 +439,14 @@ class StreamViewModel
             val blocked =
                 uid.value == null || !loaded.value || (filter is NoteFilter.ByLabel && !state.value.labelViewReady)
             if (body.isEmpty() || blocked) return false
-            val labels = livePicked(picked.value)
+            val labels = livePicked(effectivePicked(picked.value, seeded.value))
             repo.add(
                 body,
                 labels.filterIsInstance<PickedLabel.Existing>().map { it.id },
                 labels.filterIsInstance<PickedLabel.New>().map { it.name },
             )
-            picked.value = withViewLabel(emptyList())
+            seeded.value = true
+            picked.value = emptyList()
             flushDraft("")
             return true
         }

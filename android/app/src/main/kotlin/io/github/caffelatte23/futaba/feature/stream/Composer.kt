@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -182,6 +181,9 @@ fun Composer(
 private val CHIP_HEIGHT = 32.dp
 private val TOUCH = 48.dp
 
+// The 48dp remove target is wider than the 24dp control drawn in it; the pill stops short of its edge.
+private val REMOVE_TARGET_OVERHANG = 12.dp
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PickedLabelRow(
@@ -223,25 +225,28 @@ private fun PickedChip(
     enabled: Boolean,
     onRemove: () -> Unit,
 ) {
-    Box(Modifier.heightIn(min = TOUCH)) {
+    // Fixed 48dp outer height (the touch target): the 32dp pill is drawn inside it, and it can never grow.
+    Box(Modifier.height(TOUCH)) {
         Box(
             Modifier
                 .matchParentSize()
                 .padding(vertical = (TOUCH - CHIP_HEIGHT) / 2)
+                .padding(end = REMOVE_TARGET_OVERHANG)
                 .background(MaterialTheme.colorScheme.background, CircleShape),
         )
-        Row(Modifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(TOUCH), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "#$name",
                 Modifier.padding(start = 12.dp),
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             IconButton(onClick = onRemove, enabled = enabled, modifier = Modifier.size(TOUCH)) {
                 Icon(
                     painterResource(R.drawable.ic_close),
                     contentDescription = "${name}を外す",
                     modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
