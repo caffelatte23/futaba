@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,6 +32,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 private const val SHEET_HEIGHT_FRACTION = 0.6f
+
+// Header + field + one 56dp row + spacing; keeps rows visible when the IME shrinks the space.
+private val SHEET_MIN_HEIGHT = 232.dp
 
 /**
  * Swipe, scrim and Back apply the staged choices like 完了; キャンセル discards them.
@@ -67,7 +71,12 @@ fun LabelSheet(
         BackHandler(onBack = session::finish)
         // Fixed height: a content-sized sheet re-anchors (slides) whenever typing changes the row count.
         Column(
-            Modifier.fillMaxHeight(SHEET_HEIGHT_FRACTION).navigationBarsPadding().padding(horizontal = 16.dp),
+            Modifier
+                .heightIn(
+                    min = SHEET_MIN_HEIGHT,
+                ).fillMaxHeight(SHEET_HEIGHT_FRACTION)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
