@@ -4,12 +4,40 @@ import {
   remainingPendingCapture,
 } from '../lib/capture-text';
 import { currentUser, signIn } from '../lib/firebase';
-import { addNote } from '../lib/notes';
-import { pendingCapture } from '../lib/pending-capture';
+import { addNote, listLabels } from '../lib/notes';
+import {
+  pendingCapture,
+  pendingPickedLabels,
+  type PickedLabel,
+} from '../lib/pending-capture';
 import { signedInFlag } from '../lib/signed-in-flag';
+
+import type { NoteLabelSelection } from '../lib/note-documents';
 
 const captureMenuId = 'futaba:add-note';
 let pendingCaptureUpdate = Promise.resolve();
+let pickedLabelsUpdate = Promise.resolve();
+
+function updatePickedLabels(update: () => Promise<void>): Promise<void> {
+  const result = pickedLabelsUpdate.then(update);
+  pickedLabelsUpdate = result.catch(() => {});
+  return result;
+}
+
+function isPickedLabel(value: unknown): value is PickedLabel {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    value.name.trim() !== '' &&
+    'kind' in value &&
+    (value.kind === 'new' ||
+      (value.kind === 'existing' &&
+        'id' in value &&
+        typeof value.id === 'string'))
+  );
+}
 
 function updatePendingCapture(
   update: (existing: string | null) => string | null,
@@ -51,30 +79,72 @@ async function captureFromMenu(text: string): Promise<void> {
   }
 }
 
-async function saveFromPopup(text: string, pending: unknown): Promise<void> {
-  await addNote(text);
-  if (typeof pending === 'string') {
-    try {
+function isStringList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item: unknown) => typeof item === 'string' && item.trim() !== '',
+    )
+  );
+}
+
+async function saveFromPopup(
+  text: string,
+  pending: unknown,
+  picked: unknown,
+  revision: unknown,
+): Promise<void> {
+  let selection: NoteLabelSelection | undefined;
+  if (picked !== undefined) {
+    if (
+      typeof picked !== 'object' ||
+      picked === null ||
+      !('labelIds' in picked) ||
+      !isStringList(picked.labelIds) ||
+      !('newNames' in picked) ||
+      !isStringList(picked.newNames)
+    ) {
+      throw new Error('Futaba received an invalid label selection.');
+    }
+    selection = { labelIds: picked.labelIds, newNames: picked.newNames };
+  }
+
+  await addNote(text, selection);
+  try {
+    if (typeof pending === 'string') {
       await updatePendingCapture((existing) =>
         remainingPendingCapture(existing, pending),
       );
+    }
+  } catch (error) {
+    console.error('Futaba could not clear the saved capture.', error);
+  }
+  if (typeof revision === 'string') {
+    try {
+      await updatePickedLabels(async () => {
+        const draft = await pendingPickedLabels.getValue();
+        if (draft?.revision === revision) {
+          await pendingPickedLabels.removeValue();
+        }
+      });
     } catch (error) {
-      console.error('Futaba could not clear the saved capture.', error);
+      console.error('Futaba could not clear the saved label selection.', error);
     }
   }
 }
 
-async function signInFromPopup(): Promise<void> {
-  await signIn();
+async function signInFromPopup(): Promise<string> {
+  const { uid } = await signIn();
   try {
     await signedInFlag.setValue(true);
   } catch (error) {
     console.error('Futaba could not store the sign-in flag.', error);
   }
+  return uid;
 }
 
 export default defineBackground(() => {
-  let activeSignIn: Promise<void> | undefined;
+  let activeSignIn: Promise<string> | undefined;
 
   browser.runtime.onInstalled.addListener(() => {
     browser.contextMenus.removeAll(() => {
@@ -114,6 +184,45 @@ export default defineBackground(() => {
 
   browser.runtime.onMessage.addListener(
     (message: unknown, _sender, sendResponse) => {
+      if (message === 'futaba:list-labels') {
+        void currentUser()
+          .then((user) => (user ? listLabels(user.uid) : null))
+          .then(sendResponse, (error: unknown) => {
+            console.error('Futaba could not load labels.', error);
+            sendResponse(null);
+          });
+        return true;
+      }
+      if (
+        typeof message === 'object' &&
+        message !== null &&
+        'type' in message &&
+        message.type === 'futaba:pick-labels'
+      ) {
+        if (
+          !('uid' in message) ||
+          typeof message.uid !== 'string' ||
+          !('revision' in message) ||
+          typeof message.revision !== 'string' ||
+          !('labels' in message) ||
+          !Array.isArray(message.labels) ||
+          !message.labels.every(isPickedLabel)
+        ) {
+          sendResponse(false);
+          return;
+        }
+        const { uid, revision, labels } = message;
+        void updatePickedLabels(() =>
+          pendingPickedLabels.setValue({ uid, revision, labels }),
+        ).then(
+          () => sendResponse(true),
+          (error: unknown) => {
+            console.error('Futaba could not store the picked labels.', error);
+            sendResponse(false);
+          },
+        );
+        return true;
+      }
       if (
         typeof message === 'object' &&
         message !== null &&
@@ -138,6 +247,8 @@ export default defineBackground(() => {
             : saveFromPopup(
                 text,
                 'pending' in message ? message.pending : null,
+                'picked' in message ? message.picked : undefined,
+                'revision' in message ? message.revision : undefined,
               );
         void result.then(
           () => sendResponse(true),
@@ -156,13 +267,10 @@ export default defineBackground(() => {
       activeSignIn ??= signInFromPopup().finally(() => {
         activeSignIn = undefined;
       });
-      void activeSignIn.then(
-        () => sendResponse(true),
-        (error: unknown) => {
-          console.error('Futaba Google sign-in failed.', error);
-          sendResponse(false);
-        },
-      );
+      void activeSignIn.then(sendResponse, (error: unknown) => {
+        console.error('Futaba Google sign-in failed.', error);
+        sendResponse(false);
+      });
       return true;
     },
   );

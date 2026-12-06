@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### 追加
-
+- Chrome 拡張の入力欄でラベルを選べるようにし、選んだラベルを下書きに保持
 - Claude Code や Codex から Futaba のメモを検索・閲覧できる読み取り専用 MCP サーバーを追加
 
 ### 修正

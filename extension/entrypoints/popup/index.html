@@ -33,10 +33,40 @@
           Futaba
         </h1>
         <label for="note">新しいアイデア</label>
-        <textarea id="note" aria-describedby="capture-hint"></textarea>
-        <p id="capture-hint">
-          選んだ文字とページの URL が入ります · #ラベル で分類
-        </p>
+        <textarea id="note"></textarea>
+        <div id="label-row" hidden>
+          <div id="label-picker" hidden>
+            <input
+              id="label-search"
+              type="text"
+              role="combobox"
+              aria-label="ラベルを探す・作る"
+              aria-controls="label-options"
+              aria-expanded="false"
+              placeholder="ラベルを探す・作る"
+              autocomplete="off"
+            />
+            <div id="label-status" role="status"></div>
+            <div
+              id="label-options"
+              role="listbox"
+              aria-label="ラベル"
+              aria-multiselectable="true"
+            ></div>
+            <p class="label-hint">↑↓ で移動・Enter で付け外し・Esc で閉じる</p>
+          </div>
+          <div class="label-chips">
+            <button
+              type="button"
+              id="toggle-labels"
+              aria-expanded="false"
+              aria-controls="label-picker"
+            >
+              <span>ラベル</span>
+            </button>
+            <div id="picked-labels"></div>
+          </div>
+        </div>
         <div class="capture-actions">
           <span><kbd>Ctrl+Enter</kbd> で追加</span>
           <button
