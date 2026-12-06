@@ -159,6 +159,8 @@ class StreamViewModel
                 pickedOwner = intent.pickedOwner
                 dropForeignPicks(record = false)
                 loaded.value = true
+                // Pruned picks go through the normal seq-ordered save so the store and disk drop them too.
+                if (picked.value != intent.picked) recordDraftWith(draft.value, picked.value)
                 pendingDraft.collectLatest { pending ->
                     if (pending == null) return@collectLatest
                     delay(DRAFT_SAVE_DELAY_MS)

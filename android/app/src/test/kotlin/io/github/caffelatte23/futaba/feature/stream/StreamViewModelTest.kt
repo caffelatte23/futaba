@@ -454,11 +454,12 @@ class StreamViewModelTest {
             val gate = CompletableDeferred<Unit>()
             val slow = prefsWith(gate)
             slow.setDraft("saved", listOf(PickedLabel.Existing(id)))
+            val store = DraftStore(slow)
             val vm =
                 StreamViewModel(
                     repo,
                     slow,
-                    DraftStore(slow),
+                    store,
                     uid,
                     CoroutineScope(main.dispatcher),
                     UndoBus(),
@@ -477,6 +478,25 @@ class StreamViewModelTest {
                 assertThat(expectMostRecentItem().picked).isEmpty()
                 cancelAndIgnoreRemainingEvents()
             }
+            // A recreated ViewModel (same store) and the saved draft must not bring the pick back.
+            val recreated =
+                StreamViewModel(
+                    repo,
+                    slow,
+                    store,
+                    uid,
+                    CoroutineScope(main.dispatcher),
+                    UndoBus(),
+                    focus,
+                    NoteFilter.All,
+                )
+            recreated.state.test {
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                cancelAndIgnoreRemainingEvents()
+            }
+            advanceUntilIdle()
+            assertThat(slow.draftPicked.first()).isEmpty()
         }
 
     @Test
