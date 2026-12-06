@@ -5,7 +5,13 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing'
-import { doc, getDoc, setDoc } from 'firebase/firestore'
+import {
+  deleteField,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 
 const notePath = 'users/alice/notes/n1'
@@ -41,6 +47,21 @@ test('owner can read and write own notes', async () => {
 
   await assertSucceeds(setDoc(ref, updatedNote))
   expect((await assertSucceeds(getDoc(ref))).data()).toEqual(updatedNote)
+})
+
+test('owner can set and remove the link fields; others cannot', async () => {
+  const link = { linkUrl: 'https://example.com/a', linkTitle: 'Example' }
+  const ref = doc(testEnv.authenticatedContext('alice').firestore(), notePath)
+
+  await assertSucceeds(updateDoc(ref, link))
+  expect((await assertSucceeds(getDoc(ref))).data()).toMatchObject(link)
+  await assertSucceeds(
+    updateDoc(ref, { linkUrl: deleteField(), linkTitle: deleteField() }),
+  )
+  expect((await assertSucceeds(getDoc(ref))).data()).toEqual(note)
+
+  const bob = doc(testEnv.authenticatedContext('bob').firestore(), notePath)
+  await assertFails(updateDoc(bob, link))
 })
 
 test('other user is denied', async () => {

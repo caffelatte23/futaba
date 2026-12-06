@@ -1,5 +1,6 @@
 import { hashtagKey } from './hashtags';
 
+import type { NoteLink } from './capture-text';
 import type { Timestamp } from 'firebase/firestore/lite';
 
 export interface ExistingLabel {
@@ -25,6 +26,7 @@ export function buildNoteDocuments(
   now: Timestamp,
   allocateLabelId: (name: string) => string,
   picked: NoteLabelSelection = { labelIds: [], newNames: [] },
+  link?: NoteLink,
 ) {
   const newLabels: NewLabel[] = [];
   let nextOrder = existingLabels.length
@@ -67,6 +69,7 @@ export function buildNoteDocuments(
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
+      ...(link && { linkUrl: link.url, linkTitle: link.title }),
     },
     newLabels,
   };

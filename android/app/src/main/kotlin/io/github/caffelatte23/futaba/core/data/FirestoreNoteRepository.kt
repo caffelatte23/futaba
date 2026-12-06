@@ -15,9 +15,13 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
+import io.github.caffelatte23.futaba.core.domain.LinkChange
 import io.github.caffelatte23.futaba.core.domain.distinctLabelNames
+import io.github.caffelatte23.futaba.core.domain.firstUrl
+import io.github.caffelatte23.futaba.core.domain.linkChange
 import io.github.caffelatte23.futaba.core.domain.parseHashtags
 import io.github.caffelatte23.futaba.core.domain.resolveLabels
+import io.github.caffelatte23.futaba.core.link.LinkTitleScheduler
 import io.github.caffelatte23.futaba.core.model.Label
 import io.github.caffelatte23.futaba.core.model.Note
 import io.github.caffelatte23.futaba.di.ApplicationScope
@@ -82,6 +86,8 @@ private fun DocumentSnapshot.toNote(): Note {
         createdAt = createdAt,
         updatedAt = getTimestamp("updatedAt")?.toInstant() ?: createdAt,
         deletedAt = getTimestamp("deletedAt")?.toInstant(),
+        linkUrl = getString("linkUrl"),
+        linkTitle = getString("linkTitle"),
     )
 }
 
@@ -172,6 +178,7 @@ class FirestoreNoteRepository
         private val db: FirebaseFirestore,
         private val auth: AuthRepository,
         @ApplicationScope scope: CoroutineScope,
+        private val linkTitles: LinkTitleScheduler,
     ) : NoteRepository {
         private val queue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -338,7 +345,9 @@ class FirestoreNoteRepository
                         "updatedAt" to now,
                         "deletedAt" to null,
                     )
-                commitBatch(user, plan.ops + setOp(user.collection("notes").document(id), fields))
+                if (commitBatch(user, plan.ops + setOp(user.collection("notes").document(id), fields))) {
+                    firstUrl(text)?.let { linkTitles.schedule(user.id, id, it) }
+                }
             }
             return id
         }
@@ -359,13 +368,80 @@ class FirestoreNoteRepository
                 val known = labels.map(Label::id).toSet()
                 val manual = old.labelIds.filter { it in known && it !in fromOldText }
                 val plan = planLabels(user, labels, text)
+                val change = linkChange(text, old.linkUrl, old.linkTitle)
+                // A changed or removed URL drops the stored link; the fetch writes the new one.
+                val dropLink =
+                    change is LinkChange.Clear ||
+                        (change is LinkChange.Fetch && (old.linkUrl != null || old.linkTitle != null))
                 val fields =
                     mapOf(
                         "text" to text,
                         "labelIds" to (plan.ids + manual).distinct(),
                         "updatedAt" to Instant.now().toTimestamp(),
-                    )
+                    ) +
+                        if (dropLink) {
+                            mapOf(
+                                "linkUrl" to FieldValue.delete(),
+                                "linkTitle" to FieldValue.delete(),
+                            )
+                        } else {
+                            emptyMap()
+                        }
                 commitIndividually(user, plan.ops + updateOp(user.collection("notes").document(id), fields))
+                if (change is LinkChange.Fetch) linkTitles.schedule(user.id, id, change.url)
+            }
+        }
+
+        // Let local writes reach the server, then read the live note: a cached copy may miss a remote edit.
+        @Suppress("TooGenericExceptionCaught")
+        override suspend fun linkTarget(
+            uid: String,
+            id: String,
+        ): String? {
+            if (auth.uid.value != uid) return null
+            return try {
+                db.waitForPendingWrites().await()
+                val note =
+                    userDoc(uid)
+                        .collection("notes")
+                        .document(id)
+                        .get(Source.SERVER)
+                        .await()
+                note
+                    .takeIf { it.exists() && it.get("deletedAt") == null && auth.uid.value == uid }
+                    ?.getString("text")
+                    ?.let(::firstUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "linkTarget failed", e)
+                null
+            }
+        }
+
+        // A transaction reads the server copy, so a remote edit of the URL cannot be overwritten; offline it fails.
+        @Suppress("TooGenericExceptionCaught")
+        override suspend fun setLinkTitle(
+            uid: String,
+            id: String,
+            url: String,
+            title: String,
+        ) {
+            if (auth.uid.value != uid) return
+            val ref = userDoc(uid).collection("notes").document(id)
+            try {
+                db
+                    .runTransaction { tx ->
+                        val note = tx.get(ref)
+                        val current = note.takeIf { it.exists() && it.get("deletedAt") == null }?.getString("text")
+                        if (current?.let(::firstUrl) == url) {
+                            tx.update(ref, mapOf("linkUrl" to url, "linkTitle" to title))
+                        }
+                    }.await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "setLinkTitle failed", e)
             }
         }
 

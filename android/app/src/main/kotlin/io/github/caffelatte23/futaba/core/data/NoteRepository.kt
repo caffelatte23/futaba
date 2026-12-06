@@ -51,6 +51,23 @@ interface NoteRepository {
         text: String,
     )
 
+    /**
+     * Stores the fetched page [title] of [url] on the note of [uid], touching only `linkUrl` and `linkTitle`,
+     * and only while the stored note is live and its first URL is still [url]. Writes nothing on any failure.
+     */
+    suspend fun setLinkTitle(
+        uid: String,
+        id: String,
+        url: String,
+        title: String,
+    )
+
+    /** The first URL of the live note [id] while [uid] is still the signed-in user, else null. */
+    suspend fun linkTarget(
+        uid: String,
+        id: String,
+    ): String?
+
     fun setLabels(
         ids: List<String>,
         add: List<String>,

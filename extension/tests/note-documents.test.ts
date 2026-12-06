@@ -85,3 +85,22 @@ it('pickedAndHashtagSameNameMakesOneLabel', () => {
     { id: 'new-IDEAS', data: { name: 'IDEAS', color: '', order: 3 } },
   ]);
 });
+
+it('stores linkUrl and linkTitle only when a link is given', () => {
+  const link = { url: 'https://example.com/', title: 'Example' };
+  const build = (l?: typeof link) =>
+    buildNoteDocuments(
+      'https://example.com/',
+      [],
+      [],
+      now,
+      () => 'x',
+      undefined,
+      l,
+    ).note;
+  expect(build(link)).toMatchObject({
+    linkUrl: link.url,
+    linkTitle: link.title,
+  });
+  expect(build()).not.toHaveProperty('linkUrl');
+});

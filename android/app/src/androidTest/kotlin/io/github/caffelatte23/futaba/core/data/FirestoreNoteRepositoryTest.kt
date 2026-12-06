@@ -10,6 +10,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import io.github.caffelatte23.futaba.core.domain.filterNotes
+import io.github.caffelatte23.futaba.core.link.LinkTitleScheduler
 import io.github.caffelatte23.futaba.core.model.NoteFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,7 @@ import java.time.Instant
 private const val HOST = "10.0.2.2"
 private const val PROJECT = "demo-futaba"
 private const val TIMEOUT_MS = 15_000L
+private const val POLL_MS = 50L
 private const val HTTP_TIMEOUT_MS = 5_000
 private val HTTP_OK = 200..299
 
@@ -45,6 +47,7 @@ class FirestoreNoteRepositoryTest {
     @Suppress("InjectDispatcher") // test scope; nothing to inject
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var repo: FirestoreNoteRepository
+    private val links = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
 
     @Before
     fun setUp() =
@@ -54,7 +57,16 @@ class FirestoreNoteRepositoryTest {
                 auth.signOut()
                 auth.signInAnonymously().await()
             }
-            repo = FirestoreNoteRepository(db, AuthRepository(auth, db), scope)
+            repo =
+                FirestoreNoteRepository(
+                    db,
+                    AuthRepository(auth, db),
+                    scope,
+                    LinkTitleScheduler { _, id, url ->
+                        links +=
+                            id to url
+                    },
+                )
         }
 
     @After
@@ -88,6 +100,37 @@ class FirestoreNoteRepositoryTest {
         val notes = repo.notes.await { it.size == 2 && it.all { note -> note.labelIds.isNotEmpty() } }
         assertThat(repo.labels.await { true }).hasSize(1)
         assertThat(notes.flatMap { it.labelIds }).containsExactly(first.id, first.id)
+    }
+
+    @Test
+    fun linkTitleIsScheduledStoredAndClearedWithTheUrl() {
+        val id = repo.add("memo https://example.com/a")
+        repo.notes.await { it.size == 1 }
+        assertThat(links.toList()).containsExactly(id to "https://example.com/a")
+
+        runBlocking { repo.setLinkTitle(auth.currentUser!!.uid, id, "https://example.com/other", "ignored") }
+        runBlocking { repo.setLinkTitle(auth.currentUser!!.uid, id, "https://example.com/a", "Title A") }
+        val titled = repo.notes.await { it.single().linkTitle != null }.single()
+        assertThat(titled.linkUrl).isEqualTo("https://example.com/a")
+        assertThat(titled.linkTitle).isEqualTo("Title A")
+
+        repo.updateText(id, "no link now")
+        val cleared = repo.notes.await { it.single().text == "no link now" && it.single().linkUrl == null }.single()
+        assertThat(cleared.linkTitle).isNull()
+    }
+
+    @Test
+    fun linkTargetReadsTheServerCopyAfterPendingWrites() {
+        val id = repo.add("memo https://example.com/a")
+        val uid = auth.currentUser!!.uid
+        // The save is queued; production work starts only after it was submitted (the scheduler callback).
+        val deadline = System.currentTimeMillis() + TIMEOUT_MS
+        while (links.none { it.first == id } && System.currentTimeMillis() < deadline) Thread.sleep(POLL_MS)
+        assertThat(links.map { it.first }).contains(id)
+        runBlocking {
+            assertThat(withTimeout(TIMEOUT_MS) { repo.linkTarget(uid, id) }).isEqualTo("https://example.com/a")
+            assertThat(repo.linkTarget("someone-else", id)).isNull()
+        }
     }
 
     @Test
