@@ -13,13 +13,13 @@ description: Futaba の実装を調整役（Opus）として進めるときの�
 
 ## 1タスクの流れ
 
-1. ブランチを main から作る（Sonnet・文書: リポジトリ本体、Codex: `git worktree add ../futaba-codex`。使い終わった作業フォルダとブランチは削除する。Chrome 拡張は本体の `extension/.output/chrome-mv3` から読み込んでいるので、本体のフォルダは消さない）。
+1. ブランチを main から作る（Sonnet・文書: リポジトリ本体、Codex: `git worktree add ../futaba-codex`。新しい作業フォルダには本体から `android/local.properties` と `android/app/google-services.json` を写す（無いと pre-push の検査が落ちる）。使い終わった作業フォルダとブランチは削除する。Chrome 拡張は本体の `extension/.output/chrome-mv3` から読み込んでいるので、本体のフォルダは消さない）。
 2. brief を抜き出し、指示に「`futaba-task` を読む」「端末を使うか否か」「触ってよい範囲（並行作業との衝突回避）」を必ず書く。
-3. Codex は `codex exec --dangerously-bypass-approvals-and-sandbox -C <worktree> -o <final.md> "<prompt>" < /dev/null` をバックグラウンドで実行し（`< /dev/null` が無いと stdin 待ちで止まる）、`-o` のファイルを見張る処理を別に付ける（プロセスが終了しないことがある）。利用上限に達したら時刻を記録し、解除後に再開する。
+3. Codex は `codex exec --dangerously-bypass-approvals-and-sandbox -C <worktree> -o <final.md> "<prompt>" < /dev/null` をバックグラウンドで実行し（`< /dev/null` が無いと stdin 待ちで止まる）、`-o` のファイルを見張る処理を別に付ける（プロセスが終了しないことがある）。利用上限に達したら時刻を記録し、解除後に再開する（Sonnet も同じ。止まったサブエージェントは SendMessage で再開し、成果物のファイルやコミットが増えたことで動いていると確かめる）。
 4. レビュー → CHANGES_REQUESTED なら同じ実装担当に修正（3回まで）、4回目からは別モデルに交代。受け入れる残余リスクは台帳に Ruling として記録し、次のレビューに「再提起しない」と渡す。
 5. リリース前（R8 やビルド設定の変更時も）は、`assembleRelease` をデバッグ鍵で仮署名して実機で起動し `adb logcat -b crash` が空であることを確認する（デバッグ版では出ない R8 の不具合があったため、#51）。
 6. Firestore・端末に関わる変更は、他のエージェントが端末を使っていないときに調整役が `pnpm check:device` を走らせる（instrumentation の衝突・アプリの再インストールで落ちるため直列化）。
-7. main に rebase → `ship.sh`（push で pre-push 検査 → PR 作成 `Closes #N`、実機確認が残るものは `CLOSE=Refs` → レビュー記録をコメント → squash マージ）。
+7. main に rebase（CHANGELOG の衝突は両方の行を残す）→ `ship.sh` にレビュー記録を**絶対パス**で渡す（スクリプトが作業フォルダへ cd するため。push で pre-push 検査 → PR 作成 `Closes #N`、実機確認が残るものは `CLOSE=Refs` → レビュー記録をコメント → squash マージ）。
 8. **チケット完了時に skills を見直す（必須）**: そのタスクで新しく繰り返し起きた問題・指示を `futaba-task` / `futaba-review` / この skill / AGENTS.md に反映するか判断し、台帳に「skills 見直し: 変更なし / 変更内容」を1行残す。静的に検査できるものは skills ではなく検査（lint・`scripts/`）に足す。
 
 ## 運用上の決まり
@@ -30,7 +30,9 @@ description: Futaba の実装を調整役（Opus）として進めるときの�
 - 実機確認用のビルドはリリース版を `adb install -r` で上書き（データは残る）。拡張に触れた PR のマージ後は `pnpm --filter extension build` してから、利用者に `chrome://extensions` で再読み込みを頼む（ビルドし忘れで古いポップアップのまま確認を頼んだことがある）。
 - 同じ作業フォルダで実装担当が作業中にブランチを切り替えない（`git checkout main` 等は別の作業フォルダか作業後に）。
 - 画面の見た目を変えるタスクは、レビュアーがデザインボードを読めないことがある。ボードの該当マークアップ（生成元 `gen.js` の該当行）をレビューの入力に渡し、数値の照合を頼む。マージ前に調整役が実機のスクリーンショットをボードと見比べる。
-- 同時に動かすエージェントは2本まで（15.6GB のメモリでエミュレータ・Gradle・Firestore エミュレータが重なると OS に自動停止される）。
+- 同時に動かすエージェントは2本まで（15.6GB のメモリでエミュレータ・Gradle・Firestore エミュレータが重なると OS に自動停止される）。Gradle を使う作業（実装・ship・check:device）は1本ずつ、読むだけのレビューは並べてよい。
+- Gradle の作業が終わるたびに `gradlew --stop` と Kotlin デーモンの停止をする（残ったデーモンだけで約3GB）。
+- `check:device` は他に何も動いていないときに、エミュレータを `-memory 1536 -no-window` で起動して走らせる（v1.2 ではこれで自動停止されずに通った）。
 - タスク完了時と自動停止が起きたときに後片付け: 親のいない Firestore エミュレータ（cloud-firestore-emulator の java）・Gradle/Kotlin デーモン・エミュレータを確認し、誰も作業していなければ止める。コマンドラインまで確認し、ユーザーのアプリ（Claude/Codex/ChatGPT デスクトップ等）は止めない。
 - `ship.sh` は `CLOSE=Closes` か `CLOSE=Refs` を必ず付けて実行する（未指定ならスクリプトが止まる）。
 - `.superpowers/` は gitignore。台帳・brief・report・review はそこに置く。
