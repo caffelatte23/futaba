@@ -18,6 +18,7 @@ import io.github.caffelatte23.futaba.core.domain.suggestLabels
 import io.github.caffelatte23.futaba.core.model.Label
 import io.github.caffelatte23.futaba.core.model.Note
 import io.github.caffelatte23.futaba.core.model.NoteFilter
+import io.github.caffelatte23.futaba.core.model.PickedLabel
 import io.github.caffelatte23.futaba.feature.labels.LabelCheck
 import io.github.caffelatte23.futaba.feature.labels.labelChanges
 import io.github.caffelatte23.futaba.feature.labels.labelChecks
@@ -163,6 +164,170 @@ class StreamViewModelTest {
                         .single()
                         .labelIds,
                 ).containsExactly(id)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    private fun restartedVm() =
+        StreamViewModel(
+            repo,
+            prefs,
+            DraftStore(prefs),
+            uid,
+            CoroutineScope(main.dispatcher),
+            UndoBus(),
+            focus,
+            NoteFilter.All,
+        )
+
+    @Test
+    fun draftKeepsPickedLabelsAcrossRestart() =
+        runTest {
+            val id = repo.createLabel("work")
+            val first = vm()
+            first.state.test {
+                advanceUntilIdle()
+                first.onDraftChange("idea")
+                first.pick(PickedLabel.Existing(id))
+                first.pick(PickedLabel.New("fresh"))
+                first.flushDraft(null)
+                advanceUntilIdle()
+                cancelAndIgnoreRemainingEvents()
+            }
+            restartedVm().state.test {
+                advanceUntilIdle()
+                val state = expectMostRecentItem()
+                assertThat(state.draft).isEqualTo("idea")
+                assertThat(state.picked).containsExactly(PickedLabel.Existing(id), PickedLabel.New("fresh")).inOrder()
+            }
+        }
+
+    @Test
+    fun deletedPickedLabelIsDroppedOnRestore() =
+        runTest {
+            val id = repo.createLabel("gone")
+            val first = vm()
+            first.state.test {
+                advanceUntilIdle()
+                first.pick(PickedLabel.Existing(id))
+                first.flushDraft(null)
+                advanceUntilIdle()
+                cancelAndIgnoreRemainingEvents()
+            }
+            repo.deleteLabel(id)
+            val restarted = restartedVm()
+            restarted.state.test {
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                restarted.onDraftChange("idea")
+                assertThat(restarted.send("idea")).isTrue()
+                assertThat(
+                    repo.notes
+                        .first()
+                        .single()
+                        .labelIds,
+                ).isEmpty()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun pickedAndHashtagSameNameMakesOneLabel() =
+        runTest {
+            val vm = vm()
+            vm.state.test {
+                advanceUntilIdle()
+                vm.pick(PickedLabel.New("Work"))
+                vm.onDraftChange("idea #work")
+                assertThat(vm.send("idea #work")).isTrue()
+                val labels = repo.labels.first()
+                assertThat(labels.map { it.name.lowercase() }).containsExactly("work")
+                assertThat(
+                    repo.notes
+                        .first()
+                        .single()
+                        .labelIds,
+                ).containsExactly(labels.single().id)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun sendClearsPickedLabels() =
+        runTest {
+            val id = repo.createLabel("work")
+            val vm = vm()
+            vm.state.test {
+                advanceUntilIdle()
+                vm.pick(PickedLabel.Existing(id))
+                vm.onDraftChange("idea")
+                assertThat(vm.send("idea")).isTrue()
+                advanceUntilIdle()
+                assertThat(
+                    repo.notes
+                        .first()
+                        .single()
+                        .labelIds,
+                ).containsExactly(id)
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                assertThat(prefs.draftPicked.first()).isEmpty()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun labelViewStartsWithItsLabelPicked() =
+        runTest {
+            val id = repo.createLabel("work")
+            val vm = vm(NoteFilter.ByLabel(id))
+            vm.state.test {
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).containsExactly(PickedLabel.Existing(id))
+                vm.onDraftChange("idea")
+                vm.send("idea")
+                advanceUntilIdle()
+                // The view's own label stays picked for the next note and is not saved into the shared draft.
+                assertThat(expectMostRecentItem().picked).containsExactly(PickedLabel.Existing(id))
+                assertThat(prefs.draftPicked.first()).isEmpty()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun newLabelIsCreatedOnlyOnSend() =
+        runTest {
+            val vm = vm()
+            vm.state.test {
+                advanceUntilIdle()
+                vm.pick(PickedLabel.New("fresh"))
+                vm.onDraftChange("idea")
+                advanceUntilIdle()
+                assertThat(repo.labels.first()).isEmpty()
+                assertThat(vm.send("idea")).isTrue()
+                assertThat(repo.labels.first().map { it.name }).containsExactly("fresh")
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun removingChipUnpicks() =
+        runTest {
+            val id = repo.createLabel("work")
+            val vm = vm()
+            vm.state.test {
+                advanceUntilIdle()
+                vm.pick(PickedLabel.Existing(id))
+                vm.pick(PickedLabel.New("fresh"))
+                vm.unpick(PickedLabel.Existing(id))
+                assertThat(expectMostRecentItem().picked).containsExactly(PickedLabel.New("fresh"))
+                vm.onDraftChange("idea")
+                vm.send("idea")
+                assertThat(
+                    repo.notes
+                        .first()
+                        .single()
+                        .labelIds,
+                ).doesNotContain(id)
                 cancelAndIgnoreRemainingEvents()
             }
         }

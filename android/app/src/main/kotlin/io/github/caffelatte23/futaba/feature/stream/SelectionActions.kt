@@ -56,12 +56,14 @@ internal fun SelectionBar(
 internal fun StreamComposer(
     composer: ComposerState,
     state: StreamUiState,
+    labels: ComposerLabels,
     send: () -> Boolean,
 ) {
     Composer(
         composer = composer,
         canSend = state.canSend,
         suggestions = remember(state.suggestions, state.usage) { Suggestions(state.suggestions, state.usage) },
+        labels = labels,
         onSend = {
             if (send()) composer.focusRequester.requestFocus()
         },

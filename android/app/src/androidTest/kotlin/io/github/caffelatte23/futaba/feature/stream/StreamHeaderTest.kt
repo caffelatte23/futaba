@@ -55,6 +55,7 @@ class StreamHeaderTest {
                     ),
                     canSend = false,
                     suggestions = Suggestions(emptyList(), emptyMap()),
+                    labels = ComposerLabels(emptyList(), LabelNames(emptyMap()), {}, {}),
                     onSend = {
                     },
                 )
