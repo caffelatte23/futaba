@@ -12,6 +12,7 @@ const setPending = vi.fn();
 const onMessage = vi.fn();
 const sendMessage = vi.fn();
 const tabsQuery = vi.fn();
+const onMenuClicked = vi.fn();
 const listLabels = vi.fn();
 const addNote = vi.fn();
 const getPicked = vi.fn();
@@ -135,7 +136,7 @@ async function startBackground() {
       onInstalled: { addListener: vi.fn() },
       onMessage: { addListener: onMessage },
     },
-    contextMenus: { onClicked: { addListener: vi.fn() } },
+    contextMenus: { onClicked: { addListener: onMenuClicked } },
   });
   const { default: background } = await import('../background');
   background.main();
@@ -369,6 +370,27 @@ describe('popup sign-in state', () => {
       expect(getPicked()).resolves.toMatchObject({
         labels: [],
       }),
+    );
+  });
+
+  it('contextMenuStoresTabTitle', async () => {
+    currentUser.mockResolvedValue({ uid: 'u1' });
+    addNote.mockResolvedValue(undefined);
+    await startBackground();
+    const url = 'https://example.com/a';
+    const click = onMenuClicked.mock.lastCall?.[0];
+
+    click(
+      { menuItemId: 'futaba:add-note', selectionText: '抜粋', pageUrl: url },
+      { url, title: 'Example A' },
+    );
+    await vi.waitFor(() =>
+      expect(addNote).toHaveBeenCalledExactlyOnceWith(
+        `抜粋
+${url}`,
+        undefined,
+        { url, title: 'Example A' },
+      ),
     );
   });
 

@@ -61,7 +61,7 @@ class FirestoreNoteRepositoryTest {
                     db,
                     AuthRepository(auth, db),
                     scope,
-                    LinkTitleScheduler { id, url ->
+                    LinkTitleScheduler { _, id, url ->
                         links +=
                             id to url
                     },
@@ -107,8 +107,8 @@ class FirestoreNoteRepositoryTest {
         repo.notes.await { it.size == 1 }
         assertThat(links.toList()).containsExactly(id to "https://example.com/a")
 
-        runBlocking { repo.setLinkTitle(id, "https://example.com/other", "ignored") }
-        runBlocking { repo.setLinkTitle(id, "https://example.com/a", "Title A") }
+        runBlocking { repo.setLinkTitle(auth.currentUser!!.uid, id, "https://example.com/other", "ignored") }
+        runBlocking { repo.setLinkTitle(auth.currentUser!!.uid, id, "https://example.com/a", "Title A") }
         val titled = repo.notes.await { it.single().linkTitle != null }.single()
         assertThat(titled.linkUrl).isEqualTo("https://example.com/a")
         assertThat(titled.linkTitle).isEqualTo("Title A")

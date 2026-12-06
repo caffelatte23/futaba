@@ -346,7 +346,7 @@ class FirestoreNoteRepository
                         "deletedAt" to null,
                     )
                 if (commitBatch(user, plan.ops + setOp(user.collection("notes").document(id), fields))) {
-                    firstUrl(text)?.let { linkTitles.schedule(id, it) }
+                    firstUrl(text)?.let { linkTitles.schedule(user.id, id, it) }
                 }
             }
             return id
@@ -368,9 +368,11 @@ class FirestoreNoteRepository
                 val known = labels.map(Label::id).toSet()
                 val manual = old.labelIds.filter { it in known && it !in fromOldText }
                 val plan = planLabels(user, labels, text)
-                val change = linkChange(text, old.linkUrl)
+                val change = linkChange(text, old.linkUrl, old.linkTitle)
                 // A changed or removed URL drops the stored link; the fetch writes the new one.
-                val dropLink = change is LinkChange.Clear || (change is LinkChange.Fetch && old.linkUrl != null)
+                val dropLink =
+                    change is LinkChange.Clear ||
+                        (change is LinkChange.Fetch && (old.linkUrl != null || old.linkTitle != null))
                 val fields =
                     mapOf(
                         "text" to text,
@@ -386,24 +388,39 @@ class FirestoreNoteRepository
                             emptyMap()
                         }
                 commitIndividually(user, plan.ops + updateOp(user.collection("notes").document(id), fields))
-                if (change is LinkChange.Fetch) linkTitles.schedule(id, change.url)
+                if (change is LinkChange.Fetch) linkTitles.schedule(user.id, id, change.url)
             }
         }
 
+        override suspend fun linkTarget(
+            uid: String,
+            id: String,
+        ): String? = cachedNote(id)?.takeIf { auth.uid.value == uid && it.deletedAt == null }?.let { firstUrl(it.text) }
+
+        // A transaction reads the server copy, so a remote edit of the URL cannot be overwritten; offline it fails.
+        @Suppress("TooGenericExceptionCaught")
         override suspend fun setLinkTitle(
+            uid: String,
             id: String,
             url: String,
             title: String,
         ) {
-            enqueue("setLinkTitle") { user ->
-                val note = user.cachedNotes().firstOrNull { it.id == id }
-                if (note == null || firstUrl(note.text) != url) {
-                    Log.w(TAG, "setLinkTitle dropped: note gone or URL changed")
-                    return@enqueue
-                }
-                val ref = user.collection("notes").document(id)
-                commitBatch(user, listOf(updateOp(ref, mapOf("linkUrl" to url, "linkTitle" to title))))
-            }.await()
+            if (auth.uid.value != uid) return
+            val ref = userDoc(uid).collection("notes").document(id)
+            try {
+                db
+                    .runTransaction { tx ->
+                        val note = tx.get(ref)
+                        val current = note.takeIf { it.exists() && it.get("deletedAt") == null }?.getString("text")
+                        if (current?.let(::firstUrl) == url) {
+                            tx.update(ref, mapOf("linkUrl" to url, "linkTitle" to title))
+                        }
+                    }.await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "setLinkTitle failed", e)
+            }
         }
 
         override fun setLabels(

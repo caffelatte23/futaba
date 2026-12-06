@@ -3,10 +3,10 @@ package io.github.caffelatte23.futaba.core.domain
 import io.github.caffelatte23.futaba.core.model.Note
 import java.net.URI
 
-private val urlPattern = Regex("""https?://[^\s<>"]+""")
+private val urlPattern = Regex("""https://[^\s<>"]+""")
 private val trailingPunctuation = Regex("""[.,;:!?)\]}'"、。，．！？）」』】]+$""")
 
-/** The first http(s) URL in [text], without trailing punctuation; the same rule as the Chrome extension. */
+/** The first https URL in [text], without trailing punctuation; the same rule as the Chrome extension. */
 fun firstUrl(text: String): String? =
     urlPattern
         .find(text)
@@ -30,10 +30,11 @@ sealed interface LinkChange {
 fun linkChange(
     text: String,
     currentUrl: String?,
+    currentTitle: String? = null,
 ): LinkChange {
     val first = firstUrl(text)
     return when {
-        first == null -> if (currentUrl != null) LinkChange.Clear else LinkChange.Keep
+        first == null -> if (currentUrl != null || currentTitle != null) LinkChange.Clear else LinkChange.Keep
         first == currentUrl -> LinkChange.Keep
         else -> LinkChange.Fetch(first)
     }

@@ -21,11 +21,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val KEY_NOTE_ID = "noteId"
+private const val KEY_UID = "uid"
 private const val KEY_URL = "url"
 
 /** Asks for the title of [url] to be fetched for note [noteId] once the device is online. */
 fun interface LinkTitleScheduler {
     fun schedule(
+        uid: String,
         noteId: String,
         url: String,
     )
@@ -38,6 +40,7 @@ class WorkLinkTitleScheduler
         @ApplicationContext private val context: Context,
     ) : LinkTitleScheduler {
         override fun schedule(
+            uid: String,
             noteId: String,
             url: String,
         ) {
@@ -48,6 +51,7 @@ class WorkLinkTitleScheduler
                     .setInputData(
                         Data
                             .Builder()
+                            .putString(KEY_UID, uid)
                             .putString(KEY_NOTE_ID, noteId)
                             .putString(KEY_URL, url)
                             .build(),
@@ -67,15 +71,17 @@ internal interface LinkTitleEntryPoint {
 
 /** Fetches [url]'s title and stores it on the note. A failed fetch writes nothing. */
 suspend fun applyLinkTitle(
-    fetcher: LinkTitleFetcher,
+    fetch: (String) -> String?,
     repository: NoteRepository,
+    uid: String,
     noteId: String,
     url: String,
 ) {
+    if (repository.linkTarget(uid, noteId) != url) return
     @Suppress("InjectDispatcher") // blocking HttpURLConnection; a fixed IO dispatcher needs no injection
     val io = Dispatchers.IO
-    val title = withContext(io) { fetcher.fetch(url) } ?: return
-    repository.setLinkTitle(noteId, url, title)
+    val title = withContext(io) { fetch(url) } ?: return
+    repository.setLinkTitle(uid, noteId, url, title)
 }
 
 class LinkTitleWorker(
@@ -83,15 +89,16 @@ class LinkTitleWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        val uid = inputData.getString(KEY_UID)
         val id = inputData.getString(KEY_NOTE_ID)
         val url = inputData.getString(KEY_URL)
-        if (id != null && url != null) {
+        if (uid != null && id != null && url != null) {
             val repository =
                 EntryPointAccessors
                     .fromApplication<LinkTitleEntryPoint>(
                         applicationContext,
                     ).noteRepository()
-            applyLinkTitle(LinkTitleFetcher(), repository, id, url)
+            applyLinkTitle(LinkTitleFetcher()::fetch, repository, uid, id, url)
         }
         // Success even when nothing was fetched: failures are not retried.
         return Result.success()

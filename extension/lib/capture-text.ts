@@ -5,13 +5,13 @@ export interface NoteLink {
   title: string;
 }
 
-// Same rule as the Android app: first http(s) URL, trailing punctuation not part of it.
-const urlPattern = /https?:\/\/[^\s<>"]+/u;
+// Same rule as the Android app: first https URL, trailing punctuation not part of it.
+const urlPattern = /https:\/\/[^\s<>"]+/u;
 const trailingPunctuation = /[.,;:!?)\]}'"、。，．！？）」』】]+$/u;
 
 export function firstUrl(text: string): string | undefined {
   const match = urlPattern.exec(text)?.[0].replace(trailingPunctuation, '');
-  return match && /^https?:\/\/./u.test(match) ? match : undefined;
+  return match && /^https:\/\/./u.test(match) ? match : undefined;
 }
 
 /** The tab's title as the note's link, only when the note's first URL is that tab's URL. */

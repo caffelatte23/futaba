@@ -83,7 +83,11 @@ class FakeNoteRepository(
         noteState.value.firstOrNull { it.id == id }?.let { old ->
             val manual = old.labelIds - resolveLabels(parseHashtags(old.text), labelState.value).existingIds.toSet()
             val labelIds = (resolveIds(text) + manual.filter(::isKnown)).distinct()
-            val dropLink = linkChange(text, old.linkUrl).let { it is LinkChange.Clear || it is LinkChange.Fetch }
+            val dropLink =
+                linkChange(text, old.linkUrl, old.linkTitle).let {
+                    it is LinkChange.Clear ||
+                        it is LinkChange.Fetch
+                }
             mapNotes(listOf(id)) {
                 it.copy(
                     text = text,
@@ -96,12 +100,21 @@ class FakeNoteRepository(
         }
     }
 
+    /** The signed-in user of this fake. */
+    val uid = "fake-uid"
+
+    override suspend fun linkTarget(
+        uid: String,
+        id: String,
+    ): String? = noteById(id)?.takeIf { uid == this.uid && it.deletedAt == null }?.let { firstUrl(it.text) }
+
     override suspend fun setLinkTitle(
+        uid: String,
         id: String,
         url: String,
         title: String,
     ) {
-        if (noteById(id)?.let { firstUrl(it.text) } != url) return
+        if (linkTarget(uid, id) != url) return
         setLinkTitleCalls += id
         mapNotes(listOf(id)) { it.copy(linkUrl = url, linkTitle = title) }
     }

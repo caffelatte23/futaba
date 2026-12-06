@@ -23,6 +23,8 @@ object FutabaColors {
     // Link row inside a note card (title and domain of the first URL).
     val LightLinkRow = Color(0xFFF4F4F0)
     val DarkLinkRow = Color(0xFF1A1A1A)
+    val LightLinkSecondary = Color(0xFF6B6B64)
+    val DarkLinkSecondary = Color(0xFFA3A39C)
 
     val DarkChip = Color(0xFF3A331D)
     val DarkOnChip = Color(0xFFF5D98A)

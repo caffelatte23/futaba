@@ -101,7 +101,7 @@ fun LinkRow(
             painterResource(R.drawable.ic_link),
             contentDescription = null,
             modifier = Modifier.padding(top = 2.dp).size(18.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = MaterialTheme.colorScheme.tertiary,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -113,7 +113,7 @@ fun LinkRow(
             Text(
                 preview.domain,
                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = FutabaMono),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.tertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
