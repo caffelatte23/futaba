@@ -20,6 +20,7 @@ import {
   type NoteReads,
   type SearchOptions,
 } from './notes.ts';
+import { registerBundledSkill } from './skills.ts';
 
 const validator = new AjvJsonSchemaValidator();
 
@@ -78,6 +79,7 @@ export function createServer(connect: () => Promise<NoteReads | null>) {
     { name: 'futaba', version: '1.2.0' },
     { capabilities: { tools: {} } },
   );
+  registerBundledSkill(server);
   server.setRequestHandler(ListToolsRequestSchema, () => ({
     tools: [searchTool, labelsTool, noteTool],
   }));
