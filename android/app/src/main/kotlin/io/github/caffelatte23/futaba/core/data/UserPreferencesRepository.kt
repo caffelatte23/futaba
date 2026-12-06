@@ -8,10 +8,10 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import io.github.caffelatte23.futaba.core.model.PickedLabel
 import io.github.caffelatte23.futaba.core.domain.RecallPick
 import io.github.caffelatte23.futaba.core.domain.pickRecall
 import io.github.caffelatte23.futaba.core.model.Note
+import io.github.caffelatte23.futaba.core.model.PickedLabel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.Instant
