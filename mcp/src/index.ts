@@ -1,11 +1,9 @@
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
-import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
+import { fileURLToPath } from 'node:url';
+
+import { McpServer, type Tool } from '@modelcontextprotocol/server';
+import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/server/validators/ajv';
 
 import {
   authenticatedReads,
@@ -20,7 +18,6 @@ import {
   type NoteReads,
   type SearchOptions,
 } from './notes.ts';
-import { registerBundledSkill } from './skills.ts';
 
 const validator = new AjvJsonSchemaValidator();
 
@@ -74,16 +71,20 @@ function toolError(text: string) {
   return { isError: true, content: [{ type: 'text' as const, text }] };
 }
 
-export function createServer(connect: () => Promise<NoteReads | null>) {
-  const server = new Server(
+export async function createServer(connect: () => Promise<NoteReads | null>) {
+  const skills = await loadSkills(
+    fileURLToPath(new URL('../skills/', import.meta.url)),
+    { strict: true },
+  );
+  const server = new McpServer(
     { name: 'futaba', version: '1.2.0' },
     { capabilities: { tools: {} } },
   );
-  registerBundledSkill(server);
-  server.setRequestHandler(ListToolsRequestSchema, () => ({
+  skills.attach(server);
+  server.server.setRequestHandler('tools/list', () => ({
     tools: [searchTool, labelsTool, noteTool],
   }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+  server.server.setRequestHandler('tools/call', async ({ params }) => {
     const args = params.arguments ?? {};
     let read: (reads: NoteReads) => Promise<Record<string, unknown> | null>;
     switch (params.name) {
@@ -145,9 +146,7 @@ if (import.meta.main) {
       process.exitCode = 1;
     }
   } else {
-    const server = createServer(
-      authenticatedReads(loadRefreshToken, signInForReads),
-    );
-    await server.connect(new StdioServerTransport());
+    const connect = authenticatedReads(loadRefreshToken, signInForReads);
+    serveStdio(() => createServer(connect));
   }
 }

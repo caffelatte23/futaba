@@ -53,8 +53,12 @@ Codex を再起動し、`codex mcp list` で確認します。[Codex の MCP 登
 
 ## Agent Skill
 
-同梱の `futaba-notes` は、メモをラベルや期間で集め、要点と未決事項を整理して設計を始める手順です。対応ホストは `skills/list` で一覧を取得し、`skills/get` で指定 URI の情報を取得できます。`resources/read` で `skill://futaba-notes/SKILL.md` を読み、一覧または取得時に受け取った SHA-256 と照合します。サーバーは MCP `2025-11-25` の初期化で拡張を宣言します。[SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension)
+同梱の `futaba-notes` は、メモをラベルや期間で集め、要点と未決事項を整理して設計を始める手順です。対応ホストは `skills/list` で一覧を取得し、`skills/get` で指定 URI の情報を取得できます。`resources/read` で `skill://futaba-notes/SKILL.md` を読み、一覧または取得時に受け取った SHA-256 と照合します。[SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension)
 
-Claude Code の MCP Skills は v2.1.331 以降で公開ベータです。対応するセッション・モデル・アカウントの利用条件を満たす場合、`/futaba:futaba-notes` で呼び出せます。[Claude Code の MCP Skills 利用条件](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers)
+サーバーは stdio で MCP `2026-07-28` を交渉します。従来の初期化を使うクライアントも接続でき、`2025-11-25` などクライアントが対応する旧リビジョンでツールを使えます。
+
+Claude Code での MCP Skills の表示は、`2026-07-28` で接続する v2 ランタイムと、セッション・モデル・アカウントの利用条件に依存します。`/mcp` で Futaba の Protocol 欄を確認し、スキルが表示されたら `/futaba:futaba-notes` で呼び出します。[Claude Code の MCP Skills 利用条件](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers)
+
+表示されない場合は、[同梱の SKILL.md](skills/futaba-notes/SKILL.md) を `~/.claude/skills/futaba-notes/SKILL.md` にコピーすると、ローカルスキルの `/futaba-notes` として使えます。メモの検索には Futaba MCP サーバーの登録が必要です。
 
 Codex が MCP 経由でスキルを自動検出するかは未確認です。MCP リソースを読めるクライアントでは URI を指定して参照できます。ローカルスキルを使う場合は、[同梱の SKILL.md](skills/futaba-notes/SKILL.md) をホストのスキル用ディレクトリに `futaba-notes/SKILL.md` として配置できます。[Codex のスキル設定](https://developers.openai.com/codex/skills)

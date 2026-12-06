@@ -4,10 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { ResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { expect, test, vi } from 'vitest';
 
 import { authenticatedReads } from './auth.ts';
@@ -21,7 +20,7 @@ async function withClient(
 ) {
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const server = createServer(connect);
+  const server = await createServer(connect);
   const client = new Client({ name: 'futaba-test', version: '1.0.0' });
   await server.connect(serverTransport);
   try {
@@ -38,7 +37,7 @@ const skillUri = 'skill://futaba-notes/SKILL.md';
 test('advertises Skills and resources during initialization', async () => {
   await withClient(async () => null, async (client) => {
     expect(client.getServerCapabilities()).toMatchObject({
-      extensions: { 'io.modelcontextprotocol/skills': {} },
+      extensions: { 'io.modelcontextprotocol/skills': { directoryRead: true } },
       resources: {},
     });
   });
@@ -47,14 +46,10 @@ test('advertises Skills and resources during initialization', async () => {
 test('lists, gets and reads the bundled skill with a matching digest', async () => {
   const connect = vi.fn<() => Promise<NoteReads | null>>();
   await withClient(connect, async (client) => {
-    const listed = await client.request({ method: 'skills/list' }, ResultSchema);
-    const fetched = await client.request(
-      { method: 'skills/get', params: { uri: skillUri } },
-      ResultSchema,
-    );
-    expect(listed.resultType).toBe('complete');
+    const skills = new SkillsClient(client);
+    const listed = await skills.list();
+    const fetched = await skills.get(skillUri);
     expect(listed.skills).toEqual([fetched.skill]);
-    expect(fetched.resultType).toBe('complete');
 
     const { contents } = await client.readResource({ uri: skillUri });
     const [content] = contents;
@@ -72,7 +67,8 @@ test('lists, gets and reads the bundled skill with a matching digest', async () 
       uri: skillUri,
       frontmatter: {
         name: 'futaba-notes',
-        description: text.match(/^description: (.+)$/m)?.[1],
+        description:
+          'Futaba のメモをラベルや期間で集め、要点と未決事項を整理して設計やブレインストーミングを始める。',
       },
       resources: [
         {
@@ -89,9 +85,12 @@ test('lists, gets and reads the bundled skill with a matching digest', async () 
 test('returns Invalid params for unknown skill and resource URIs', async () => {
   await withClient(async () => null, async (client) => {
     const params = { uri: 'skill://futaba-notes/missing.md' };
-    await expect(client.request({ method: 'skills/get', params }, ResultSchema))
-      .rejects.toMatchObject({ code: -32602 });
-    await expect(client.readResource(params)).rejects.toMatchObject({ code: -32602 });
+    await expect(new SkillsClient(client).get(params.uri)).rejects.toMatchObject({
+      code: -32602,
+    });
+    await expect(client.readResource(params)).rejects.toMatchObject({
+      code: -32602,
+    });
   });
 });
 
@@ -183,30 +182,46 @@ test('invalid tool arguments are rejected before reading notes', async () => {
   expect(connect).not.toHaveBeenCalled();
 });
 
-test('stdio starts from another directory without login or Firebase config', async () => {
-  const configDir = await mkdtemp(join(tmpdir(), 'futaba-mcp-'));
-  const client = new Client({ name: 'futaba-test', version: '1.0.0' });
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [fileURLToPath(new URL('./index.ts', import.meta.url))],
-    cwd: configDir,
-    env: { APPDATA: configDir, XDG_CONFIG_HOME: configDir },
-    stderr: 'pipe',
-  });
-  try {
-    await client.connect(transport);
-    expect((await client.listTools()).tools).toHaveLength(3);
-    expect((await client.listResources()).resources).toEqual([
-      { uri: skillUri, name: 'SKILL.md', mimeType: 'text/markdown' },
-    ]);
-    expect(await client.callTool({ name: 'list_labels' })).toMatchObject({
-      isError: true,
-      content: [
-        { type: 'text', text: '`pnpm --filter mcp login` を実行してください' },
-      ],
+test.each([
+  { mode: 'auto', revision: '2026-07-28' },
+  { mode: 'legacy', revision: '2025-11-25' },
+] as const)(
+  'stdio serves $revision from another directory without login or Firebase config',
+  async ({ mode, revision }) => {
+    const configDir = await mkdtemp(join(tmpdir(), 'futaba-mcp-'));
+    const client = new Client(
+      { name: 'futaba-test', version: '1.0.0' },
+      { versionNegotiation: { mode } },
+    );
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [fileURLToPath(new URL('./index.ts', import.meta.url))],
+      cwd: configDir,
+      env: { APPDATA: configDir, XDG_CONFIG_HOME: configDir },
+      stderr: 'pipe',
     });
-  } finally {
-    await client.close();
-    await rm(configDir, { recursive: true, force: true });
-  }
-});
+    try {
+      await client.connect(transport);
+      expect(client.getNegotiatedProtocolVersion()).toBe(revision);
+      const skills = new SkillsClient(client);
+      expect(skills.supported).toBe(true);
+      const listed = await skills.list();
+      expect(listed.skills.map(({ uri }) => uri)).toEqual([skillUri]);
+      const { skill } = await skills.get(skillUri);
+      expect((await skills.read(skill)).verified).toBe(true);
+      expect((await client.listTools()).tools).toHaveLength(3);
+      expect((await client.listResources()).resources).toMatchObject([
+        { uri: skillUri, name: 'futaba-notes', mimeType: 'text/markdown' },
+      ]);
+      expect(await client.callTool({ name: 'list_labels' })).toMatchObject({
+        isError: true,
+        content: [
+          { type: 'text', text: '`pnpm --filter mcp login` を実行してください' },
+        ],
+      });
+    } finally {
+      await client.close();
+      await rm(configDir, { recursive: true, force: true });
+    }
+  },
+);
