@@ -21,6 +21,7 @@
 |---|---|
 | `android/` | Android アプリ（Kotlin・Jetpack Compose・Material 3・Hilt・Navigation 3・Glance） |
 | `extension/` | Chrome 拡張（Manifest V3・WXT・TypeScript） |
+| `mcp/` | 読み取り専用 MCP サーバー（Node.js・stdio）。[設定とクライアント登録](mcp/README.md) |
 | `firebase/` | Firestore のセキュリティルールとそのテスト |
 | `spec/` | Android と拡張で共有するテストケース（`#ラベル` の判定） |
 | `scripts/` | 検査・Gradle 起動の補助 |

@@ -9,6 +9,7 @@ google-services.json
 extension/.output/
 extension/.wxt/
 extension/.env
+mcp/.env
 extension/.keys/
 *-debug.log
 .idea/
