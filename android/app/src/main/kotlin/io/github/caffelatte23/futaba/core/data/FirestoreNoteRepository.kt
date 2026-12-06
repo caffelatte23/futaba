@@ -15,9 +15,13 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
+import io.github.caffelatte23.futaba.core.domain.LinkChange
 import io.github.caffelatte23.futaba.core.domain.distinctLabelNames
+import io.github.caffelatte23.futaba.core.domain.firstUrl
+import io.github.caffelatte23.futaba.core.domain.linkChange
 import io.github.caffelatte23.futaba.core.domain.parseHashtags
 import io.github.caffelatte23.futaba.core.domain.resolveLabels
+import io.github.caffelatte23.futaba.core.link.LinkTitleScheduler
 import io.github.caffelatte23.futaba.core.model.Label
 import io.github.caffelatte23.futaba.core.model.Note
 import io.github.caffelatte23.futaba.di.ApplicationScope
@@ -82,6 +86,8 @@ private fun DocumentSnapshot.toNote(): Note {
         createdAt = createdAt,
         updatedAt = getTimestamp("updatedAt")?.toInstant() ?: createdAt,
         deletedAt = getTimestamp("deletedAt")?.toInstant(),
+        linkUrl = getString("linkUrl"),
+        linkTitle = getString("linkTitle"),
     )
 }
 
@@ -172,6 +178,7 @@ class FirestoreNoteRepository
         private val db: FirebaseFirestore,
         private val auth: AuthRepository,
         @ApplicationScope scope: CoroutineScope,
+        private val linkTitles: LinkTitleScheduler,
     ) : NoteRepository {
         private val queue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -338,7 +345,9 @@ class FirestoreNoteRepository
                         "updatedAt" to now,
                         "deletedAt" to null,
                     )
-                commitBatch(user, plan.ops + setOp(user.collection("notes").document(id), fields))
+                if (commitBatch(user, plan.ops + setOp(user.collection("notes").document(id), fields))) {
+                    firstUrl(text)?.let { linkTitles.schedule(id, it) }
+                }
             }
             return id
         }
@@ -359,14 +368,42 @@ class FirestoreNoteRepository
                 val known = labels.map(Label::id).toSet()
                 val manual = old.labelIds.filter { it in known && it !in fromOldText }
                 val plan = planLabels(user, labels, text)
+                val change = linkChange(text, old.linkUrl)
+                // A changed or removed URL drops the stored link; the fetch writes the new one.
+                val dropLink = change is LinkChange.Clear || (change is LinkChange.Fetch && old.linkUrl != null)
                 val fields =
                     mapOf(
                         "text" to text,
                         "labelIds" to (plan.ids + manual).distinct(),
                         "updatedAt" to Instant.now().toTimestamp(),
-                    )
+                    ) +
+                        if (dropLink) {
+                            mapOf(
+                                "linkUrl" to FieldValue.delete(),
+                                "linkTitle" to FieldValue.delete(),
+                            )
+                        } else {
+                            emptyMap()
+                        }
                 commitIndividually(user, plan.ops + updateOp(user.collection("notes").document(id), fields))
+                if (change is LinkChange.Fetch) linkTitles.schedule(id, change.url)
             }
+        }
+
+        override suspend fun setLinkTitle(
+            id: String,
+            url: String,
+            title: String,
+        ) {
+            enqueue("setLinkTitle") { user ->
+                val note = user.cachedNotes().firstOrNull { it.id == id }
+                if (note == null || firstUrl(note.text) != url) {
+                    Log.w(TAG, "setLinkTitle dropped: note gone or URL changed")
+                    return@enqueue
+                }
+                val ref = user.collection("notes").document(id)
+                commitBatch(user, listOf(updateOp(ref, mapOf("linkUrl" to url, "linkTitle" to title))))
+            }.await()
         }
 
         override fun setLabels(

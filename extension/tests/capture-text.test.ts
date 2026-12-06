@@ -3,6 +3,8 @@ import { expect, it } from 'vitest';
 import {
   appendPendingCapture,
   buildCaptureText,
+  firstUrl,
+  linkForTab,
   remainingPendingCapture,
 } from '../lib/capture-text';
 
@@ -37,4 +39,26 @@ it.each([
   [undefined, undefined, ''],
 ])('formats selection %s and URL %s', (selection, url, expected) => {
   expect(buildCaptureText(selection, url)).toBe(expected);
+});
+
+it('contextMenuStoresTabTitle', () => {
+  const url = 'https://example.com/articles/a';
+  const text = buildCaptureText('selected', url);
+  expect(linkForTab(text, { url, title: ' Article A ' })).toEqual({
+    url,
+    title: 'Article A',
+  });
+  // The first URL belongs to something else, or the tab has no title.
+  expect(
+    linkForTab('see https://other.example/\n' + url, { url, title: 'A' }),
+  ).toBeUndefined();
+  expect(linkForTab(text, { url, title: ' ' })).toBeUndefined();
+  expect(linkForTab('no url', { url, title: 'A' })).toBeUndefined();
+});
+
+it('finds the first http(s) URL without trailing punctuation', () => {
+  expect(firstUrl('見て（https://example.com/a?b=1）。 http://x.test')).toBe(
+    'https://example.com/a?b=1',
+  );
+  expect(firstUrl('ftp://example.com or https://')).toBeUndefined();
 });

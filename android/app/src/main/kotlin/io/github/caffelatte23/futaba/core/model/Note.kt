@@ -10,4 +10,6 @@ data class Note(
     val createdAt: Instant,
     val updatedAt: Instant,
     val deletedAt: Instant?,
+    val linkUrl: String? = null,
+    val linkTitle: String? = null,
 )

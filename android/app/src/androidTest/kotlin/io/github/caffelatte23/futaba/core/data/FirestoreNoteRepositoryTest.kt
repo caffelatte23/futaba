@@ -10,6 +10,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import io.github.caffelatte23.futaba.core.domain.filterNotes
+import io.github.caffelatte23.futaba.core.link.LinkTitleScheduler
 import io.github.caffelatte23.futaba.core.model.NoteFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,7 @@ class FirestoreNoteRepositoryTest {
     @Suppress("InjectDispatcher") // test scope; nothing to inject
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var repo: FirestoreNoteRepository
+    private val links = mutableListOf<Pair<String, String>>()
 
     @Before
     fun setUp() =
@@ -54,7 +56,16 @@ class FirestoreNoteRepositoryTest {
                 auth.signOut()
                 auth.signInAnonymously().await()
             }
-            repo = FirestoreNoteRepository(db, AuthRepository(auth, db), scope)
+            repo =
+                FirestoreNoteRepository(
+                    db,
+                    AuthRepository(auth, db),
+                    scope,
+                    LinkTitleScheduler { id, url ->
+                        links +=
+                            id to url
+                    },
+                )
         }
 
     @After
@@ -88,6 +99,23 @@ class FirestoreNoteRepositoryTest {
         val notes = repo.notes.await { it.size == 2 && it.all { note -> note.labelIds.isNotEmpty() } }
         assertThat(repo.labels.await { true }).hasSize(1)
         assertThat(notes.flatMap { it.labelIds }).containsExactly(first.id, first.id)
+    }
+
+    @Test
+    fun linkTitleIsScheduledStoredAndClearedWithTheUrl() {
+        val id = repo.add("memo https://example.com/a")
+        repo.notes.await { it.size == 1 }
+        assertThat(links.toList()).containsExactly(id to "https://example.com/a")
+
+        runBlocking { repo.setLinkTitle(id, "https://example.com/other", "ignored") }
+        runBlocking { repo.setLinkTitle(id, "https://example.com/a", "Title A") }
+        val titled = repo.notes.await { it.single().linkTitle != null }.single()
+        assertThat(titled.linkUrl).isEqualTo("https://example.com/a")
+        assertThat(titled.linkTitle).isEqualTo("Title A")
+
+        repo.updateText(id, "no link now")
+        val cleared = repo.notes.await { it.single().text == "no link now" && it.single().linkUrl == null }.single()
+        assertThat(cleared.linkTitle).isNull()
     }
 
     @Test

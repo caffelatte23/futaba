@@ -11,6 +11,7 @@ const getPending = vi.fn();
 const setPending = vi.fn();
 const onMessage = vi.fn();
 const sendMessage = vi.fn();
+const tabsQuery = vi.fn();
 const listLabels = vi.fn();
 const addNote = vi.fn();
 const getPicked = vi.fn();
@@ -41,7 +42,7 @@ vi.mock('wxt/utils/storage', () => ({
   },
 }));
 vi.mock('wxt/browser', () => ({
-  browser: { runtime: { sendMessage } },
+  browser: { runtime: { sendMessage }, tabs: { query: tabsQuery } },
 }));
 
 class Control extends EventTarget {
@@ -151,6 +152,7 @@ describe('popup sign-in state', () => {
     vi.resetModules();
     vi.resetAllMocks();
     getPending.mockResolvedValue(null);
+    tabsQuery.mockResolvedValue([]);
     setFlag.mockResolvedValue(undefined);
     setPending.mockResolvedValue(undefined);
     getPicked.mockResolvedValue(null);
@@ -367,6 +369,27 @@ describe('popup sign-in state', () => {
       expect(getPicked()).resolves.toMatchObject({
         labels: [],
       }),
+    );
+  });
+
+  it('popupStoresTabTitleWhenTextHasTabUrl', async () => {
+    const url = 'https://example.com/a';
+    tabsQuery.mockResolvedValue([{ url, title: 'Example A' }]);
+    await startBackground();
+    const controls = await signedInPopup();
+
+    controls['#note'].value = `メモ ${url}`;
+    controls['#note'].dispatchEvent(new Event('input'));
+    controls['#capture'].dispatchEvent(
+      new Event('submit', { cancelable: true }),
+    );
+    await vi.waitFor(() =>
+      expect(controls['#status'].textContent).toBe('追加しました'),
+    );
+    expect(addNote).toHaveBeenCalledExactlyOnceWith(
+      `メモ ${url}`,
+      { labelIds: [], newNames: [] },
+      { url, title: 'Example A' },
     );
   });
 

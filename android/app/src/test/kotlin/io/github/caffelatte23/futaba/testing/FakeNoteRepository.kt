@@ -4,7 +4,10 @@ import io.github.caffelatte23.futaba.core.data.DEFAULT_LABEL_COLOR
 import io.github.caffelatte23.futaba.core.data.DeletedLabel
 import io.github.caffelatte23.futaba.core.data.DuplicateLabelNameException
 import io.github.caffelatte23.futaba.core.data.NoteRepository
+import io.github.caffelatte23.futaba.core.domain.LinkChange
 import io.github.caffelatte23.futaba.core.domain.distinctLabelNames
+import io.github.caffelatte23.futaba.core.domain.firstUrl
+import io.github.caffelatte23.futaba.core.domain.linkChange
 import io.github.caffelatte23.futaba.core.domain.parseHashtags
 import io.github.caffelatte23.futaba.core.domain.resolveLabels
 import io.github.caffelatte23.futaba.core.model.Label
@@ -29,6 +32,11 @@ class FakeNoteRepository(
     override val notes: Flow<List<Note>> = noteState
     override val labels: Flow<List<Label>> = labelState.map { it.sortedBy(Label::order) }
     override val pendingWrites: Flow<Int> = flowOf(0)
+
+    /** Ids passed to `setLinkTitle` calls that were accepted. */
+    val setLinkTitleCalls = mutableListOf<String>()
+
+    fun noteById(id: String) = noteState.value.firstOrNull { it.id == id }
 
     /** Every `setLabels` call, in order, so tests can assert a bulk edit is one call. */
     val setLabelsCalls = mutableListOf<SetLabelsCall>()
@@ -75,8 +83,27 @@ class FakeNoteRepository(
         noteState.value.firstOrNull { it.id == id }?.let { old ->
             val manual = old.labelIds - resolveLabels(parseHashtags(old.text), labelState.value).existingIds.toSet()
             val labelIds = (resolveIds(text) + manual.filter(::isKnown)).distinct()
-            mapNotes(listOf(id)) { it.copy(text = text, labelIds = labelIds, updatedAt = clock()) }
+            val dropLink = linkChange(text, old.linkUrl).let { it is LinkChange.Clear || it is LinkChange.Fetch }
+            mapNotes(listOf(id)) {
+                it.copy(
+                    text = text,
+                    labelIds = labelIds,
+                    updatedAt = clock(),
+                    linkUrl = it.linkUrl.takeUnless { dropLink },
+                    linkTitle = it.linkTitle.takeUnless { dropLink },
+                )
+            }
         }
+    }
+
+    override suspend fun setLinkTitle(
+        id: String,
+        url: String,
+        title: String,
+    ) {
+        if (noteById(id)?.let { firstUrl(it.text) } != url) return
+        setLinkTitleCalls += id
+        mapNotes(listOf(id)) { it.copy(linkUrl = url, linkTitle = title) }
     }
 
     override fun setLabels(

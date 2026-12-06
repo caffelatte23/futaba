@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 
-import { appendPendingCapture } from '../../lib/capture-text';
+import { appendPendingCapture, linkForTab } from '../../lib/capture-text';
 import { currentUser, FirebaseConfigError } from '../../lib/firebase';
 import { pendingCapture } from '../../lib/pending-capture';
 import { signedInFlag } from '../../lib/signed-in-flag';
@@ -22,6 +22,19 @@ if (
   !status
 ) {
   throw new Error('Futaba popup controls are missing.');
+}
+
+async function currentTabLink(text: string) {
+  try {
+    const [tab] = await browser.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
+    return linkForTab(text, tab);
+  } catch (error) {
+    console.error('Futaba could not read the current tab.', error);
+    return undefined;
+  }
 }
 
 let pending: string | null = null;
@@ -152,6 +165,7 @@ captureForm.addEventListener('submit', async (event) => {
       type: 'futaba:save-note',
       text,
       pending,
+      link: await currentTabLink(text),
       ...(await labelPicker.selection()),
     });
     if (saved !== true) {

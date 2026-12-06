@@ -1,6 +1,9 @@
 import {
   appendPendingCapture,
   buildCaptureText,
+  firstUrl,
+  linkForTab,
+  type NoteLink,
   remainingPendingCapture,
 } from '../lib/capture-text';
 import { currentUser, signIn } from '../lib/firebase';
@@ -39,6 +42,19 @@ function isPickedLabel(value: unknown): value is PickedLabel {
   );
 }
 
+function isNoteLink(value: unknown): value is NoteLink {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'url' in value &&
+    typeof value.url === 'string' &&
+    firstUrl(value.url) === value.url &&
+    'title' in value &&
+    typeof value.title === 'string' &&
+    value.title.trim() !== ''
+  );
+}
+
 function updatePendingCapture(
   update: (existing: string | null) => string | null,
 ): Promise<void> {
@@ -59,10 +75,10 @@ function updatePendingCapture(
   return result;
 }
 
-async function captureFromMenu(text: string): Promise<void> {
+async function captureFromMenu(text: string, link?: NoteLink): Promise<void> {
   try {
     if (await currentUser()) {
-      await addNote(text);
+      await addNote(text, undefined, link);
       return;
     }
   } catch (error) {
@@ -94,6 +110,7 @@ async function saveFromPopup(
   picked: unknown,
   uid: unknown,
   revision: unknown,
+  link: unknown,
 ): Promise<void> {
   let selection: NoteLabelSelection | undefined;
   if (picked !== undefined) {
@@ -123,7 +140,9 @@ async function saveFromPopup(
     }
   }
 
-  await addNote(text, selection);
+  await (isNoteLink(link)
+    ? addNote(text, selection, link)
+    : addNote(text, selection));
   try {
     if (typeof pending === 'string') {
       await updatePendingCapture((existing) =>
@@ -190,7 +209,10 @@ export default defineBackground(() => {
         console.warn('Futaba capture requires selected text or a page URL.');
         return;
       }
-      void captureFromMenu(text).catch((error: unknown) => {
+      void captureFromMenu(
+        text,
+        linkForTab(text, { url: pageUrl || tab?.url, title: tab?.title }),
+      ).catch((error: unknown) => {
         console.error('Futaba could not store the pending capture.', error);
       });
     },
@@ -264,6 +286,7 @@ export default defineBackground(() => {
                 'picked' in message ? message.picked : undefined,
                 'uid' in message ? message.uid : undefined,
                 'revision' in message ? message.revision : undefined,
+                'link' in message ? message.link : undefined,
               );
         void result.then(
           () => sendResponse(true),

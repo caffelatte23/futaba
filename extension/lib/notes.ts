@@ -16,6 +16,8 @@ import {
   type NoteLabelSelection,
 } from './note-documents';
 
+import type { NoteLink } from './capture-text';
+
 let lastWrite = Promise.resolve();
 let db: Firestore | undefined;
 
@@ -26,9 +28,10 @@ function firestore(): Firestore {
 export function addNote(
   text: string,
   picked: NoteLabelSelection = { labelIds: [], newNames: [] },
+  link?: NoteLink,
 ): Promise<void> {
   // Keep captures in this worker from resolving the same new label in parallel.
-  const write = lastWrite.then(() => writeNote(text, picked));
+  const write = lastWrite.then(() => writeNote(text, picked, link));
   lastWrite = write.catch(() => {});
   return write;
 }
@@ -62,6 +65,7 @@ export async function listLabels(
 async function writeNote(
   text: string,
   picked: NoteLabelSelection,
+  link?: NoteLink,
 ): Promise<void> {
   const user = await currentUser();
   if (!user) {
@@ -84,6 +88,7 @@ async function writeNote(
     Timestamp.now(),
     () => doc(labels).id,
     picked,
+    link,
   );
   const batch = writeBatch(db);
   for (const { id, data } of documents.newLabels) {

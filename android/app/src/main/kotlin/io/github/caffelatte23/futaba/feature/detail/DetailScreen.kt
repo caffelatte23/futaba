@@ -52,11 +52,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.caffelatte23.futaba.R
 import io.github.caffelatte23.futaba.core.designsystem.timestampStyle
+import io.github.caffelatte23.futaba.core.domain.linkPreview
 import io.github.caffelatte23.futaba.core.model.Note
 import io.github.caffelatte23.futaba.feature.labels.LabelSheet
 import io.github.caffelatte23.futaba.feature.labels.LabelSheetContent
 import io.github.caffelatte23.futaba.feature.stream.LabelChip
 import io.github.caffelatte23.futaba.feature.stream.LabelNames
+import io.github.caffelatte23.futaba.feature.stream.LinkRow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
@@ -202,6 +204,7 @@ private fun DetailBody(
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
             )
         }
+        note.linkPreview()?.let { LinkRow(it, Modifier.padding(top = 12.dp)) }
         FlowRow(
             modifier = Modifier.padding(top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),

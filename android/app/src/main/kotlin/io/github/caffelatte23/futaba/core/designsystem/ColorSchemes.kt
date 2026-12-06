@@ -14,6 +14,7 @@ internal val LightScheme =
         background = FutabaColors.LightBackground,
         onBackground = FutabaColors.LightText,
         surface = FutabaColors.LightCard,
+        surfaceContainerLow = FutabaColors.LightLinkRow,
         onSurface = FutabaColors.LightText,
         onSurfaceVariant = FutabaColors.LightSecondaryText,
     )
@@ -29,6 +30,7 @@ internal val DarkScheme =
         background = FutabaColors.DarkBackground,
         onBackground = FutabaColors.DarkText,
         surface = FutabaColors.DarkCard,
+        surfaceContainerLow = FutabaColors.DarkLinkRow,
         onSurface = FutabaColors.DarkText,
         onSurfaceVariant = FutabaColors.DarkSecondaryText,
     )

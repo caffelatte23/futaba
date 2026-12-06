@@ -51,6 +51,16 @@ interface NoteRepository {
         text: String,
     )
 
+    /**
+     * Stores the fetched page [title] of [url] on the note, touching only `linkUrl` and `linkTitle`, and only
+     * while the first URL in the note's text is still [url].
+     */
+    suspend fun setLinkTitle(
+        id: String,
+        url: String,
+        title: String,
+    )
+
     fun setLabels(
         ids: List<String>,
         add: List<String>,
