@@ -154,7 +154,8 @@ class StreamViewModel
                         drafts.latestIntent.value ?: saved
                     }
                 draft.value = intent.text
-                picked.value = intent.picked
+                // Labels may have loaded first: drop picks already known to be deleted.
+                picked.value = livePicked(intent.picked)
                 pickedOwner = intent.pickedOwner
                 dropForeignPicks(record = false)
                 loaded.value = true

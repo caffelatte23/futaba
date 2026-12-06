@@ -448,6 +448,38 @@ class StreamViewModelTest {
         }
 
     @Test
+    fun deletedPickDoesNotReturnWhenLabelsLoadBeforeHydration() =
+        runTest {
+            val id = repo.createLabel("gone")
+            val gate = CompletableDeferred<Unit>()
+            val slow = prefsWith(gate)
+            slow.setDraft("saved", listOf(PickedLabel.Existing(id)))
+            val vm =
+                StreamViewModel(
+                    repo,
+                    slow,
+                    DraftStore(slow),
+                    uid,
+                    CoroutineScope(main.dispatcher),
+                    UndoBus(),
+                    focus,
+                    NoteFilter.All,
+                )
+            vm.state.test {
+                advanceUntilIdle() // labels have loaded; the draft has not
+                val deleted = repo.deleteLabelForUndo(id)
+                advanceUntilIdle()
+                gate.complete(Unit)
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                repo.restoreLabel(deleted)
+                advanceUntilIdle()
+                assertThat(expectMostRecentItem().picked).isEmpty()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
     fun suggestionsAppearAfterHash() =
         runTest {
             repo.createLabel("アプリ案")

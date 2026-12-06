@@ -232,21 +232,21 @@ private fun PickedChip(
                 .matchParentSize()
                 .padding(vertical = (TOUCH - CHIP_HEIGHT) / 2)
                 .padding(end = REMOVE_TARGET_OVERHANG)
-                .background(MaterialTheme.colorScheme.background, CircleShape),
+                .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
         )
         Row(Modifier.height(TOUCH), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "#$name",
                 Modifier.padding(start = 12.dp),
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             IconButton(onClick = onRemove, enabled = enabled, modifier = Modifier.size(TOUCH)) {
                 Icon(
                     painterResource(R.drawable.ic_close),
                     contentDescription = "${name}を外す",
                     modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
             }
         }

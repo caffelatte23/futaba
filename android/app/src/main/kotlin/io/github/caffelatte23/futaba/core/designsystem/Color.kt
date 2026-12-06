@@ -18,4 +18,10 @@ object FutabaColors {
     val DarkText = Color(0xFFF4F4F0)
     val DarkSecondaryText = Color(0xFFA8A8A0)
     val DarkCard = Color(0xFF222222)
+
+    // Picked-label chip in the composer (the accent yellow, dimmed on dark and tinted on light).
+    val DarkChip = Color(0xFF3A331D)
+    val DarkOnChip = Color(0xFFF5D98A)
+    val LightChip = Color(0xFFFBEFC4)
+    val LightOnChip = Color(0xFF5A4500)
 }
