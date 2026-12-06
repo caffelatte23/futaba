@@ -1,4 +1,4 @@
-packages: [extension, firebase]
+packages: [extension, firebase, mcp]
 
 allowBuilds:
   '@firebase/util': false
