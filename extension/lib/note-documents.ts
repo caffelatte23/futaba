@@ -2,10 +2,15 @@ import { hashtagKey } from './hashtags';
 
 import type { Timestamp } from 'firebase/firestore/lite';
 
-interface ExistingLabel {
+export interface ExistingLabel {
   id: string;
   name: string;
   order: number;
+}
+
+export interface NoteLabelSelection {
+  labelIds: string[];
+  newNames: string[];
 }
 
 interface NewLabel {
@@ -19,6 +24,7 @@ export function buildNoteDocuments(
   existingLabels: readonly ExistingLabel[],
   now: Timestamp,
   allocateLabelId: (name: string) => string,
+  picked: NoteLabelSelection = { labelIds: [], newNames: [] },
 ) {
   const newLabels: NewLabel[] = [];
   let nextOrder = existingLabels.length
@@ -28,24 +34,35 @@ export function buildNoteDocuments(
       ) + 1
     : 0;
 
-  const labelIds = tags.map((name) => {
+  const selected = new Map<string, string>();
+  for (const id of picked.labelIds) {
+    const label = existingLabels.find((label) => label.id === id);
+    if (label) {
+      const key = hashtagKey(label.name);
+      if (!selected.has(key)) selected.set(key, id);
+    }
+  }
+
+  for (const name of [...tags, ...picked.newNames]) {
     const key = hashtagKey(name);
+    if (selected.has(key)) continue;
     const existing = existingLabels.find(
       (label) => hashtagKey(label.name) === key,
     );
     if (existing) {
-      return existing.id;
+      selected.set(key, existing.id);
+      continue;
     }
 
     const id = allocateLabelId(name);
     newLabels.push({ id, data: { name, color: '', order: nextOrder++ } });
-    return id;
-  });
+    selected.set(key, id);
+  }
 
   return {
     note: {
       text,
-      labelIds,
+      labelIds: [...selected.values()],
       pinned: false,
       createdAt: now,
       updatedAt: now,

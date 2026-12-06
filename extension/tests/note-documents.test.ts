@@ -64,3 +64,24 @@ it('builds a note without labels for text without hashtags', () => {
   expect(note.labelIds).toEqual([]);
   expect(newLabels).toEqual([]);
 });
+
+it('pickedAndHashtagSameNameMakesOneLabel', () => {
+  const text = 'メモ #WORK #IDEAS';
+  const { note, newLabels } = buildNoteDocuments(
+    text,
+    parseHashtags(text),
+    [
+      { id: 'work', name: 'Work', order: 0 },
+      { id: 'saved', name: 'Saved', order: 1 },
+      { id: 'home', name: 'Home', order: 2 },
+    ],
+    now,
+    (name) => `new-${name}`,
+    { labelIds: ['work', 'saved'], newNames: ['home', 'Ideas', 'ideas'] },
+  );
+
+  expect(note.labelIds).toEqual(['work', 'saved', 'new-IDEAS', 'home']);
+  expect(newLabels).toEqual([
+    { id: 'new-IDEAS', data: { name: 'IDEAS', color: '', order: 3 } },
+  ]);
+});

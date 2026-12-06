@@ -4,6 +4,7 @@ import { appendPendingCapture } from '../../lib/capture-text';
 import { currentUser, FirebaseConfigError } from '../../lib/firebase';
 import { pendingCapture } from '../../lib/pending-capture';
 import { signedInFlag } from '../../lib/signed-in-flag';
+import { createLabelPicker } from './label-picker';
 import './style.css';
 
 const signedOut = document.querySelector<HTMLElement>('#signed-out');
@@ -25,6 +26,9 @@ if (
 
 let pending: string | null = null;
 let readyToSave = false;
+const labelPicker = createLabelPicker(() => {
+  status.textContent = '選んだラベルを保留できませんでした。';
+});
 
 const updateSaveButton = (): void => {
   saveButton.disabled =
@@ -37,7 +41,11 @@ const showCapture = (): void => {
   noteInput.focus();
 };
 
-const loadPendingCapture = async (): Promise<void> => {
+const loadPendingCapture = async (uid: string): Promise<void> => {
+  const restoreLabels = labelPicker.restore(uid).catch((error: unknown) => {
+    console.error('Futaba could not load the picked labels.', error);
+    status.textContent = '保留中のラベルを読み込めませんでした。';
+  });
   try {
     pending = await pendingCapture.getValue();
     if (pending) {
@@ -60,6 +68,7 @@ const loadPendingCapture = async (): Promise<void> => {
     console.error('Futaba could not load the pending capture.', error);
     status.textContent = '保留中のメモを読み込めませんでした。';
   }
+  await restoreLabels;
   readyToSave = true;
   updateSaveButton();
 };
@@ -97,14 +106,13 @@ signInButton.addEventListener('click', async () => {
   signInButton.disabled = true;
   status.textContent = 'Googleでログインしています…';
   try {
-    const signedIn: unknown =
-      await browser.runtime.sendMessage('futaba:sign-in');
-    if (signedIn !== true) {
+    const uid: unknown = await browser.runtime.sendMessage('futaba:sign-in');
+    if (typeof uid !== 'string' || !uid) {
       throw new Error('Google sign-in did not complete.');
     }
     status.textContent = '';
     showCapture();
-    await loadPendingCapture();
+    await loadPendingCapture(uid);
   } catch (error) {
     console.error('Futaba Google sign-in failed.', error);
     status.textContent = 'ログインできませんでした。もう一度お試しください。';
@@ -136,6 +144,7 @@ captureForm.addEventListener('submit', async (event) => {
   }
 
   noteInput.readOnly = true;
+  labelPicker.setSaving(true);
   updateSaveButton();
   status.textContent = '追加しています…';
   try {
@@ -143,18 +152,21 @@ captureForm.addEventListener('submit', async (event) => {
       type: 'futaba:save-note',
       text,
       pending,
+      ...(await labelPicker.selection()),
     });
     if (saved !== true) {
       throw new Error('Futaba note save did not complete.');
     }
     noteInput.value = '';
     pending = null;
+    labelPicker.clear();
     status.textContent = '追加しました';
   } catch (error) {
     console.error('Futaba could not save the note.', error);
     status.textContent = '追加できませんでした。もう一度お試しください。';
   } finally {
     noteInput.readOnly = false;
+    labelPicker.setSaving(false);
     updateSaveButton();
     noteInput.focus();
   }
@@ -173,11 +185,12 @@ if (previouslySignedIn) {
 }
 
 try {
-  if (await currentUser()) {
+  const user = await currentUser();
+  if (user) {
     if (!previouslySignedIn) {
       showCapture();
     }
-    await loadPendingCapture();
+    await loadPendingCapture(user.uid);
     if (!previouslySignedIn) {
       await rememberSignIn(true);
     }
