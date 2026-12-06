@@ -3,10 +3,12 @@ package io.github.caffelatte23.futaba.core.link
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URL
 import java.nio.charset.Charset
+import java.util.Timer
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.timerTask
 
 private const val MAX_BYTES = 64 * 1024
 private const val TIMEOUT_MS = 10_000
@@ -23,8 +25,10 @@ private const val HTTP_TEMP_REDIRECT = 307
 private const val HTTP_PERM_REDIRECT = 308
 private val REDIRECTS = setOf(HTTP_MOVED, HTTP_FOUND, HTTP_SEE_OTHER, HTTP_TEMP_REDIRECT, HTTP_PERM_REDIRECT)
 private const val MAX_TITLE_LENGTH = 300
-private const val ULA_MASK = 0xFE
-private const val ULA_PREFIX = 0xFC
+private const val BYTE_MASK = 0xFF
+private const val IPV6_BYTES = 16
+private const val IPV4_BYTES = 4
+private const val MAPPED_ZERO_BYTES = 10
 private const val HTTP_OK = 200
 private const val USER_AGENT = "Futaba/1.2 (Android)"
 
@@ -50,18 +54,62 @@ private val namedEntities =
         "ndash" to "–",
     )
 
-/** Only https, and only to hosts that resolve to public addresses (no loopback, private, link-local, multicast). */
+// Ranges that are not globally routable (IANA special-purpose registries), as "address/prefix-bits".
+private val blockedRanges =
+    listOf(
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        "::/128",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+        "fec0::/10",
+        "ff00::/8",
+        "2001:db8::/32",
+    ).map { range ->
+        val (address, bits) = range.split('/')
+        InetAddress.getByName(address).address to bits.toInt()
+    }
+
+private fun inRange(
+    address: ByteArray,
+    range: Pair<ByteArray, Int>,
+): Boolean {
+    val (base, bits) = range
+    if (base.size != address.size) return false
+    val whole = bits / Byte.SIZE_BITS
+    val rest = bits % Byte.SIZE_BITS
+    val partial =
+        rest == 0 || (address[whole].toInt() xor base[whole].toInt()) shr (Byte.SIZE_BITS - rest) and BYTE_MASK == 0
+    return (0 until whole).all { address[it] == base[it] } && partial
+}
+
+/** True for globally routable addresses only; IPv4-mapped IPv6 forms are judged as their IPv4 address. */
+fun isPublicAddress(address: InetAddress): Boolean {
+    val bytes = address.address
+    val mapped =
+        bytes.size == IPV6_BYTES && bytes.take(MAPPED_ZERO_BYTES).all { it == 0.toByte() } &&
+            bytes[MAPPED_ZERO_BYTES] == (-1).toByte() && bytes[MAPPED_ZERO_BYTES + 1] == (-1).toByte()
+    val effective = if (mapped) bytes.copyOfRange(IPV6_BYTES - IPV4_BYTES, IPV6_BYTES) else bytes
+    return blockedRanges.none { inRange(effective, it) }
+}
+
+/** Only https, and only to hosts whose addresses are all globally routable. */
 fun isPublicHttps(url: URL): Boolean =
     url.protocol == "https" &&
-        runCatching { InetAddress.getAllByName(url.host) }
-            .getOrNull()
-            ?.none {
-                it.isLoopbackAddress || it.isSiteLocalAddress || it.isLinkLocalAddress || it.isAnyLocalAddress ||
-                    it.isMulticastAddress || isUniqueLocal(it)
-            } == true
-
-private fun isUniqueLocal(address: InetAddress) =
-    address is Inet6Address && (address.address[0].toInt() and ULA_MASK) == ULA_PREFIX
+        runCatching { InetAddress.getAllByName(url.host) }.getOrNull()?.all(::isPublicAddress) == true
 
 /**
  * Reads the page title of an https URL: the first 64KB of the body, `og:title` before `<title>`. Redirects are
@@ -77,19 +125,37 @@ class LinkTitleFetcher(
     fun fetch(url: String): String? =
         try {
             val deadline = System.nanoTime() + totalMs * NANOS_PER_MS
-            var next: URL? = URL(url)
-            var result: String? = null
-            var hops = 0
-            while (next != null && hops <= MAX_REDIRECTS) {
-                val step = if (validate(next)) hop(next, deadline) else Hop.Done(null)
-                next = (step as? Hop.Redirect)?.to
-                result = (step as? Hop.Done)?.title
-                hops++
+            val inFlight = AtomicReference<HttpURLConnection?>()
+            // The watchdog cancels a blocked connect/header/body read, which per-read timeouts cannot bound.
+            val watchdog = Timer(true)
+            watchdog.schedule(timerTask { inFlight.get()?.disconnect() }, totalMs)
+            try {
+                follow(URL(url), deadline, inFlight).takeIf { System.nanoTime() < deadline }
+            } finally {
+                watchdog.cancel()
             }
-            result
         } catch (_: Exception) {
             null
         }
+
+    private fun follow(
+        start: URL,
+        deadline: Long,
+        inFlight: AtomicReference<HttpURLConnection?>,
+    ): String? {
+        var next: URL? = start
+        var result: String? = null
+        var hops = 0
+        while (next != null && hops <= MAX_REDIRECTS) {
+            // The address lookup cannot be interrupted, so the budget is checked before and after it.
+            val allowed = System.nanoTime() < deadline && validate(next) && System.nanoTime() < deadline
+            val step = if (allowed) hop(next, deadline, inFlight) else Hop.Done(null)
+            next = (step as? Hop.Redirect)?.to
+            result = (step as? Hop.Done)?.title
+            hops++
+        }
+        return result
+    }
 
     private sealed interface Hop {
         data class Redirect(
@@ -104,10 +170,12 @@ class LinkTitleFetcher(
     private fun hop(
         url: URL,
         deadline: Long,
+        inFlight: AtomicReference<HttpURLConnection?>,
     ): Hop {
         val left = ((deadline - System.nanoTime()) / NANOS_PER_MS).toInt().coerceAtMost(timeoutMs)
         if (left <= 0) return Hop.Done(null)
         val connection = url.openConnection() as HttpURLConnection
+        inFlight.set(connection)
         return try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = left
@@ -122,6 +190,7 @@ class LinkTitleFetcher(
                 Hop.Done(readTitle(connection, code, deadline))
             }
         } finally {
+            inFlight.set(null)
             connection.disconnect()
         }
     }

@@ -2,10 +2,13 @@ package io.github.caffelatte23.futaba.core.link
 
 import com.google.common.truth.Truth.assertThat
 import com.sun.net.httpserver.HttpServer
+import io.github.caffelatte23.futaba.core.data.NoteRepository
 import io.github.caffelatte23.futaba.testing.FakeNoteRepository
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Test
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URL
 
@@ -141,9 +144,88 @@ class LinkTitleFetcherTest {
     fun onlyPublicHttpsDestinationsAreAllowed() {
         assertThat(isPublicHttps(URL("https://93.184.216.34/"))).isTrue()
         assertThat(isPublicHttps(URL("http://93.184.216.34/"))).isFalse()
-        listOf("127.0.0.1", "10.0.0.5", "192.168.1.1", "169.254.1.1", "0.0.0.0", "224.0.0.1", "[::1]", "[fd00::1]")
-            .forEach { assertThat(isPublicHttps(URL("https://$it/"))).isFalse() }
     }
+
+    @Test
+    fun nonGloballyRoutableAddressesAreRejected() {
+        val blocked =
+            listOf(
+                "127.0.0.1",
+                "0.0.0.0",
+                "0.1.2.3",
+                "10.0.0.5",
+                "172.16.0.1",
+                "192.168.1.1",
+                "169.254.1.1",
+                "100.64.0.1",
+                "100.127.255.254",
+                "192.0.0.8",
+                "192.0.2.1",
+                "198.18.0.1",
+                "198.19.255.1",
+                "198.51.100.7",
+                "203.0.113.9",
+                "224.0.0.1",
+                "240.0.0.1",
+                "255.255.255.255",
+                "::1",
+                "::",
+                "fe80::1",
+                "fd00::1",
+                "fc00::1",
+                "ff02::1",
+                "2001:db8::1",
+                "::ffff:100.64.0.1",
+                "::ffff:10.0.0.1",
+                "::ffff:127.0.0.1",
+                "::ffff:192.0.2.1",
+            )
+        blocked.forEach { assertThat(isPublicAddress(InetAddress.getByName(it))).isFalse() }
+        listOf("93.184.216.34", "8.8.8.8", "100.63.255.255", "100.128.0.1", "198.20.0.1", "2606:4700:4700::1111")
+            .forEach { assertThat(isPublicAddress(InetAddress.getByName(it))).isTrue() }
+    }
+
+    @Test
+    fun delayedHeadersAreCutOffByTheOverallDeadline() {
+        serve("/late", body = "<title>late</title>".toByteArray(), delayMs = 2_000)
+        val started = System.nanoTime()
+        assertThat(fetcher(timeoutMs = 10_000, totalMs = 300).fetch("$base/late")).isNull()
+        assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(1_500)
+    }
+
+    @Test
+    fun stalledBodyIsCutOffByTheOverallDeadline() {
+        server.createContext("/stall") { ex ->
+            ex.responseHeaders.add("Content-Type", "text/html")
+            ex.sendResponseHeaders(200, 0)
+            ex.responseBody.write("<title>x".toByteArray())
+            ex.responseBody.flush()
+            Thread.sleep(2_500)
+            ex.close()
+        }
+        val started = System.nanoTime()
+        assertThat(fetcher(timeoutMs = 10_000, totalMs = 400).fetch("$base/stall")).isNull()
+        assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(1_500)
+    }
+
+    @Test
+    fun hangingServerCheckSkipsTheFetch() =
+        runBlocking {
+            var fetches = 0
+            val fake = FakeNoteRepository()
+            val hanging =
+                object : NoteRepository by fake {
+                    override suspend fun linkTarget(
+                        uid: String,
+                        id: String,
+                    ): String? = awaitCancellation()
+                }
+            val id = fake.add("memo https://example.test/a")
+
+            applyLinkTitle({ fetches++.let { "T" } }, hanging, fake.uid, id, "https://example.test/a", waitMs = 200)
+
+            assertThat(fetches).isEqualTo(0)
+        }
 
     @Test
     fun titleFetchFailureLeavesNoteUntouched() =

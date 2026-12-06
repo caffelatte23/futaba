@@ -392,10 +392,32 @@ class FirestoreNoteRepository
             }
         }
 
+        // Let local writes reach the server, then read the live note: a cached copy may miss a remote edit.
+        @Suppress("TooGenericExceptionCaught")
         override suspend fun linkTarget(
             uid: String,
             id: String,
-        ): String? = cachedNote(id)?.takeIf { auth.uid.value == uid && it.deletedAt == null }?.let { firstUrl(it.text) }
+        ): String? {
+            if (auth.uid.value != uid) return null
+            return try {
+                db.waitForPendingWrites().await()
+                val note =
+                    userDoc(uid)
+                        .collection("notes")
+                        .document(id)
+                        .get(Source.SERVER)
+                        .await()
+                note
+                    .takeIf { it.exists() && it.get("deletedAt") == null && auth.uid.value == uid }
+                    ?.getString("text")
+                    ?.let(::firstUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "linkTarget failed", e)
+                null
+            }
+        }
 
         // A transaction reads the server copy, so a remote edit of the URL cannot be overwritten; offline it fails.
         @Suppress("TooGenericExceptionCaught")

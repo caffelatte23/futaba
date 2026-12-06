@@ -119,6 +119,16 @@ class FirestoreNoteRepositoryTest {
     }
 
     @Test
+    fun linkTargetReadsTheServerCopyAfterPendingWrites() {
+        val id = repo.add("memo https://example.com/a")
+        val uid = auth.currentUser!!.uid
+        runBlocking {
+            assertThat(withTimeout(TIMEOUT_MS) { repo.linkTarget(uid, id) }).isEqualTo("https://example.com/a")
+            assertThat(repo.linkTarget("someone-else", id)).isNull()
+        }
+    }
+
+    @Test
     fun deleteThenRestoreKeepsNote() {
         val id = repo.add("keep me")
         repo.notes.await { it.size == 1 }

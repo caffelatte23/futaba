@@ -17,11 +17,13 @@ import dagger.hilt.components.SingletonComponent
 import io.github.caffelatte23.futaba.core.data.NoteRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val KEY_NOTE_ID = "noteId"
 private const val KEY_UID = "uid"
+private const val LINK_TARGET_WAIT_MS = 15_000L
 private const val KEY_URL = "url"
 
 /** Asks for the title of [url] to be fetched for note [noteId] once the device is online. */
@@ -70,14 +72,18 @@ internal interface LinkTitleEntryPoint {
 }
 
 /** Fetches [url]'s title and stores it on the note. A failed fetch writes nothing. */
+@Suppress("LongParameterList") // all inputs are distinct; a holder type would only add indirection
 suspend fun applyLinkTitle(
     fetch: (String) -> String?,
     repository: NoteRepository,
     uid: String,
     noteId: String,
     url: String,
+    waitMs: Long = LINK_TARGET_WAIT_MS,
 ) {
-    if (repository.linkTarget(uid, noteId) != url) return
+    // Pending writes may never sync offline, so the wait is bounded; on timeout nothing is fetched.
+    val target = withTimeoutOrNull(waitMs) { repository.linkTarget(uid, noteId) }
+    if (target != url) return
     @Suppress("InjectDispatcher") // blocking HttpURLConnection; a fixed IO dispatcher needs no injection
     val io = Dispatchers.IO
     val title = withContext(io) { fetch(url) } ?: return
