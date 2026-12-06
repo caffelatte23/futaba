@@ -24,8 +24,7 @@ export function createLabelPicker(reportDraftError: () => void) {
   let labels: Awaited<ReturnType<typeof listLabels>> | undefined;
   let loading = false;
   let picked: PickedLabel[] = [];
-  let revision: string | undefined;
-  let pendingWrite = Promise.resolve();
+  let pendingRevision: Promise<string | undefined> = Promise.resolve(undefined);
   let choices: HTMLButtonElement[] = [];
   let active = 0;
 
@@ -37,7 +36,9 @@ export function createLabelPicker(reportDraftError: () => void) {
       chip.className = 'picked-label';
       chip.setAttribute('aria-label', `${label.name}を外す`);
       const pill = document.createElement('span');
-      pill.textContent = `#${label.name}`;
+      const name = document.createElement('span');
+      name.textContent = `#${label.name}`;
+      pill.append(name);
       chip.append(pill);
       chip.addEventListener('click', () => {
         changeSelection(label);
@@ -119,7 +120,7 @@ export function createLabelPicker(reportDraftError: () => void) {
     picked =
       remaining.length === picked.length ? [...picked, label] : remaining;
     const nextRevision = crypto.randomUUID();
-    pendingWrite = browser.runtime
+    pendingRevision = browser.runtime
       .sendMessage({
         type: 'futaba:pick-labels',
         uid,
@@ -129,11 +130,12 @@ export function createLabelPicker(reportDraftError: () => void) {
       .then((saved: unknown) => {
         if (saved !== true)
           throw new Error('Futaba could not defer the labels.');
-        revision = nextRevision;
+        return nextRevision;
       })
       .catch((error: unknown) => {
         console.error('Futaba could not store the picked labels.', error);
         reportDraftError();
+        return undefined;
       });
     renderChips();
     if (!panel.hidden) renderOptions(index);
@@ -208,7 +210,7 @@ export function createLabelPicker(reportDraftError: () => void) {
         const draft = await pendingPickedLabels.getValue();
         if (draft?.uid === uid) {
           picked = draft.labels;
-          revision = draft.revision;
+          pendingRevision = Promise.resolve(draft.revision);
         }
       } finally {
         renderChips();
@@ -222,9 +224,9 @@ export function createLabelPicker(reportDraftError: () => void) {
         chip.disabled = saving;
     },
     async selection() {
-      await pendingWrite;
       return {
-        revision,
+        uid,
+        revision: await pendingRevision,
         picked: {
           labelIds: picked.flatMap((label) =>
             label.kind === 'existing' ? [label.id] : [],
@@ -237,7 +239,7 @@ export function createLabelPicker(reportDraftError: () => void) {
     },
     clear(): void {
       picked = [];
-      revision = undefined;
+      pendingRevision = Promise.resolve(undefined);
       labels = undefined;
       renderChips();
     },

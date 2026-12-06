@@ -401,4 +401,77 @@ describe('popup sign-in state', () => {
     expect(controls['#picked-labels'].children).toHaveLength(0);
     await expect(getPicked()).resolves.toBeNull();
   });
+
+  it('clears a saved selection after Add when the new draft write fails', async () => {
+    const draftWrite = Promise.withResolvers<void>();
+    const draft = {
+      uid: 'user',
+      revision: 'previous-popup',
+      labels: [{ kind: 'existing', id: 'ideas', name: 'アイデア' }],
+    };
+    setPicked.mockImplementationOnce(async () => {
+      await draftWrite.promise;
+      getPicked.mockResolvedValue(draft);
+    });
+    await startBackground();
+    const previousWrite = sendMessage({ type: 'futaba:pick-labels', ...draft });
+    const controls = await signedInPopup();
+    expect(controls['#picked-labels'].children).toHaveLength(0);
+    draftWrite.resolve();
+    await expect(previousWrite).resolves.toBe(true);
+
+    await openPicker(controls);
+    await vi.waitFor(() =>
+      expect(controls['#label-options'].children).toHaveLength(2),
+    );
+    setPicked.mockRejectedValueOnce(new Error('Draft storage failed'));
+    controls['#label-options'].children[0]?.click();
+
+    controls['#note'].value = 'メモ';
+    controls['#note'].dispatchEvent(new Event('input'));
+    controls['#capture'].dispatchEvent(
+      new Event('submit', { cancelable: true }),
+    );
+    await vi.waitFor(() =>
+      expect(controls['#status'].textContent).toBe('追加しました'),
+    );
+    expect(addNote).toHaveBeenCalledExactlyOnceWith('メモ', {
+      labelIds: ['work'],
+      newNames: [],
+    });
+    expect(controls['#picked-labels'].children).toHaveLength(0);
+
+    vi.resetModules();
+    const reopened = await signedInPopup();
+    expect(reopened['#picked-labels'].children).toHaveLength(0);
+    await expect(getPicked()).resolves.toBeNull();
+  });
+
+  it('keeps a newer draft written while Add is in flight', async () => {
+    const noteWrite = Promise.withResolvers<void>();
+    const oldDraft = { uid: 'user', revision: 'old', labels: [] };
+    const newDraft = {
+      uid: 'user',
+      revision: 'new',
+      labels: [{ kind: 'new', name: 'new pick' }],
+    };
+    getPicked.mockResolvedValue(oldDraft);
+    addNote.mockReturnValue(noteWrite.promise);
+    await startBackground();
+
+    const saved = sendMessage({
+      type: 'futaba:save-note',
+      uid: 'user',
+      text: 'memo',
+      picked: { labelIds: [], newNames: [] },
+    });
+    await vi.waitFor(() => expect(addNote).toHaveBeenCalledTimes(1));
+    await expect(
+      sendMessage({ type: 'futaba:pick-labels', ...newDraft }),
+    ).resolves.toBe(true);
+    noteWrite.resolve();
+
+    await expect(saved).resolves.toBe(true);
+    await expect(getPicked()).resolves.toEqual(newDraft);
+  });
 });

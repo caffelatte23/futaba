@@ -16,9 +16,9 @@ import type { NoteLabelSelection } from '../lib/note-documents';
 
 const captureMenuId = 'futaba:add-note';
 let pendingCaptureUpdate = Promise.resolve();
-let pickedLabelsUpdate = Promise.resolve();
+let pickedLabelsUpdate: Promise<unknown> = Promise.resolve();
 
-function updatePickedLabels(update: () => Promise<void>): Promise<void> {
+function updatePickedLabels<T>(update: () => Promise<T>): Promise<T> {
   const result = pickedLabelsUpdate.then(update);
   pickedLabelsUpdate = result.catch(() => {});
   return result;
@@ -92,6 +92,7 @@ async function saveFromPopup(
   text: string,
   pending: unknown,
   picked: unknown,
+  uid: unknown,
   revision: unknown,
 ): Promise<void> {
   let selection: NoteLabelSelection | undefined;
@@ -109,6 +110,19 @@ async function saveFromPopup(
     selection = { labelIds: picked.labelIds, newNames: picked.newNames };
   }
 
+  let savedRevision = typeof revision === 'string' ? revision : undefined;
+  if (typeof uid === 'string' && savedRevision === undefined) {
+    try {
+      // A failed draft write can leave an earlier revision on disk.
+      const draft = await updatePickedLabels(() =>
+        pendingPickedLabels.getValue(),
+      );
+      if (draft?.uid === uid) savedRevision = draft.revision;
+    } catch (error) {
+      console.error('Futaba could not read the saved label selection.', error);
+    }
+  }
+
   await addNote(text, selection);
   try {
     if (typeof pending === 'string') {
@@ -119,11 +133,11 @@ async function saveFromPopup(
   } catch (error) {
     console.error('Futaba could not clear the saved capture.', error);
   }
-  if (typeof revision === 'string') {
+  if (typeof uid === 'string' && savedRevision !== undefined) {
     try {
       await updatePickedLabels(async () => {
         const draft = await pendingPickedLabels.getValue();
-        if (draft?.revision === revision) {
+        if (draft?.uid === uid && draft.revision === savedRevision) {
           await pendingPickedLabels.removeValue();
         }
       });
@@ -248,6 +262,7 @@ export default defineBackground(() => {
                 text,
                 'pending' in message ? message.pending : null,
                 'picked' in message ? message.picked : undefined,
+                'uid' in message ? message.uid : undefined,
                 'revision' in message ? message.revision : undefined,
               );
         void result.then(

@@ -3,10 +3,8 @@ import {
   doc,
   getDocs,
   getFirestore,
-  query,
   Timestamp,
   type Firestore,
-  where,
   writeBatch,
 } from 'firebase/firestore/lite';
 
@@ -58,23 +56,7 @@ export async function listLabels(
   uid: string,
 ): Promise<(ExistingLabel & { color: string })[]> {
   const labels = await readLabels(uid);
-  if (!labels.length) return labels;
-
-  const notes = collection(firestore(), 'users', uid, 'notes');
-  const { docs } = await getDocs(query(notes, where('deletedAt', '==', null)));
-  const usage = new Map<string, number>();
-  for (const snapshot of docs) {
-    const labelIds: unknown = snapshot.get('labelIds');
-    if (!Array.isArray(labelIds)) continue;
-    for (const id of new Set(labelIds)) {
-      if (typeof id === 'string') usage.set(id, (usage.get(id) ?? 0) + 1);
-    }
-  }
-  return labels.sort(
-    (a, b) =>
-      (usage.get(b.id) ?? 0) - (usage.get(a.id) ?? 0) ||
-      a.name.localeCompare(b.name, 'ja'),
-  );
+  return labels.sort((a, b) => a.order - b.order);
 }
 
 async function writeNote(

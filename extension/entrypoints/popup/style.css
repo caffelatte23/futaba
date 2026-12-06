@@ -123,13 +123,13 @@ textarea {
   max-inline-size: 100%;
 }
 
-#toggle-labels span,
-.picked-label span {
+#toggle-labels > span,
+.picked-label > span {
   box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 5px;
-  min-block-size: 30px;
+  block-size: 30px;
   border-radius: 15px;
   padding-inline: 10px;
 }
@@ -151,13 +151,12 @@ textarea {
     center / contain;
 }
 
-.picked-label span {
+.picked-label > span {
   background: var(--chip-background);
   color: var(--chip-text);
-  overflow-wrap: anywhere;
 }
 
-.picked-label span::after {
+.picked-label > span::after {
   content: '×';
   font-size: 16px;
 }
@@ -199,14 +198,21 @@ textarea {
   align-items: center;
   gap: 10px;
   inline-size: 100%;
-  padding: 6px 14px;
+  block-size: 36px;
+  padding: 0 14px;
   border-radius: 0;
   background: transparent;
   color: var(--text);
   font-size: 13px;
   font-weight: 400;
-  overflow-wrap: anywhere;
   text-align: start;
+}
+
+.picked-label > span > span,
+.label-option > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .label-option::after {
@@ -300,9 +306,13 @@ textarea {
   margin-block-start: 12px;
 }
 
-button {
+#sign-in,
+#save {
   min-inline-size: 48px;
   min-block-size: 48px;
+}
+
+button {
   padding: 8px 20px;
   border: 0;
   border-radius: 8px;
