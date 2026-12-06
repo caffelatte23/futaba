@@ -181,6 +181,22 @@ class FirestoreNoteRepository
 
         private fun userDoc(uid: String) = db.collection("users").document(uid)
 
+        @Suppress("RedundantSuspendModifier") // await() is a suspend call.
+        internal suspend fun cachedNote(id: String): Note? {
+            val uid = auth.uid.value ?: return null
+            return try {
+                val snapshot =
+                    userDoc(uid)
+                        .collection("notes")
+                        .document(id)
+                        .get(Source.CACHE)
+                        .await()
+                snapshot.takeIf { it.exists() && auth.uid.value == uid }?.toNote()
+            } catch (_: FirebaseFirestoreException) {
+                null
+            }
+        }
+
         private fun <T> perUser(
             empty: T,
             query: (DocumentReference) -> Flow<T>,

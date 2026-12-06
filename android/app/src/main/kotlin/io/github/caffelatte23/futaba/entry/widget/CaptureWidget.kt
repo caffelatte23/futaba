@@ -54,7 +54,9 @@ import dagger.hilt.components.SingletonComponent
 import io.github.caffelatte23.futaba.EXTRA_FOCUS_COMPOSER
 import io.github.caffelatte23.futaba.MainActivity
 import io.github.caffelatte23.futaba.R
+import io.github.caffelatte23.futaba.core.data.FirestoreNoteRepository
 import io.github.caffelatte23.futaba.core.data.NoteRepository
+import io.github.caffelatte23.futaba.core.data.UserPreferencesRepository
 import io.github.caffelatte23.futaba.core.designsystem.FutabaColors
 import io.github.caffelatte23.futaba.core.designsystem.FutabaTypography
 import io.github.caffelatte23.futaba.core.designsystem.FutabaWidgetColors
@@ -68,7 +70,7 @@ private val TouchTargetHeight = 48.dp
 private val SectionGap = 10.dp
 private const val DARK_WIDGET_BACKGROUND_BLEND = 0.5f
 private const val DARK_INPUT_BACKGROUND_BLEND = 0.875f
-private val LargeWidgetBackground =
+internal val LargeWidgetBackground =
     ColorProvider(
         day = FutabaColors.LightCard,
         night = lerp(FutabaColors.DarkBackground, FutabaColors.DarkCard, DARK_WIDGET_BACKGROUND_BLEND),
@@ -81,18 +83,22 @@ private val LargeInputBackground =
 
 // Include launchers that report the legacy 40 dp and 110 dp cell heights.
 private val CompactSize = DpSize(40.dp, 40.dp)
-private val WideSize = DpSize(180.dp, 40.dp)
-private val LargeSize = DpSize(224.dp, 110.dp)
-private val RefreshVersion = longPreferencesKey("refresh_version")
+internal val WideSize = DpSize(180.dp, 40.dp)
+internal val LargeSize = DpSize(224.dp, 110.dp)
+internal val RefreshVersion = longPreferencesKey("refresh_version")
 private val FocusComposer = ActionParameters.Key<Boolean>(EXTRA_FOCUS_COMPOSER)
 private val PreviewTime = DateTimeFormatter.ofPattern("HH:mm")
 private const val RECENT_NOTE_LIMIT = 2
-private const val NOTES_TIMEOUT_MS = 2_000L
+internal const val NOTES_TIMEOUT_MS = 2_000L
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
-internal interface CaptureWidgetEntryPoint {
+internal interface WidgetEntryPoint {
     fun noteRepository(): NoteRepository
+
+    fun firestoreNoteRepository(): FirestoreNoteRepository
+
+    fun userPreferencesRepository(): UserPreferencesRepository
 }
 
 class CaptureWidget : GlanceAppWidget() {
@@ -112,16 +118,16 @@ class CaptureWidget : GlanceAppWidget() {
             }
         }
     }
+}
 
-    internal suspend fun refreshAll(context: Context) {
-        // updateAll reuses active Glance sessions. A state change tells them to read a fresh snapshot.
-        for (id in GlanceAppWidgetManager(context).getGlanceIds(javaClass)) {
-            updateAppWidgetState(context, id) { state ->
-                state[RefreshVersion] = (state[RefreshVersion] ?: 0L) + 1
-            }
+internal suspend fun GlanceAppWidget.refreshWidgetSnapshots(context: Context) {
+    // updateAll reuses active Glance sessions. A state change tells them to read a fresh snapshot.
+    for (id in GlanceAppWidgetManager(context).getGlanceIds(javaClass)) {
+        updateAppWidgetState(context, id) { state ->
+            state[RefreshVersion] = (state[RefreshVersion] ?: 0L) + 1
         }
-        updateAll(context)
     }
+    updateAll(context)
 }
 
 private fun captureAction() = actionStartActivity<MainActivity>(actionParametersOf(FocusComposer to true))
@@ -154,7 +160,7 @@ internal fun captureWidgetSnapshot(
 private fun recentSnapshot(): CaptureWidgetSnapshot? {
     val context = LocalContext.current
     val snapshot by produceState<CaptureWidgetSnapshot?>(initialValue = null, key1 = currentState(RefreshVersion)) {
-        val repository = EntryPointAccessors.fromApplication<CaptureWidgetEntryPoint>(context).noteRepository()
+        val repository = EntryPointAccessors.fromApplication<WidgetEntryPoint>(context).noteRepository()
         val notes = withTimeoutOrNull(NOTES_TIMEOUT_MS) { repository.notes.first() }.orEmpty()
         value = captureWidgetSnapshot(notes, ZoneId.systemDefault())
     }

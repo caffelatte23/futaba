@@ -9,6 +9,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.googlefonts.Font
 import androidx.compose.ui.text.googlefonts.GoogleFont
+import androidx.compose.ui.unit.sp
 import io.github.caffelatte23.futaba.R
 
 private val provider =
@@ -30,6 +31,9 @@ val FutabaSans = family("IBM Plex Sans JP", FontWeight.Normal, FontWeight.Medium
 
 /** For numbers and times. */
 val FutabaMono = family("IBM Plex Mono", FontWeight.Normal, FontWeight.Medium)
+
+internal val RecallWidgetBodySize = 15.sp
+internal val RecallWidgetEmptySize = 13.sp
 
 private fun TextStyle.sans() = copy(fontFamily = FutabaSans)
 
