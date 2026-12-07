@@ -1,56 +1,114 @@
+<img src="extension/public/icon/128.png" width="72" alt="">
+
 # Futaba
 
-個人向けアイデア帳アプリ（Android アプリ＋Chrome 拡張）。「書くまで0秒。整理はあとで、しなくてもいい。」
+書くまで0秒。整理はあとで、しなくてもいい。
 
-- 画面デザイン: [Futaba UX・画面デザイン](https://claude.ai/artifact/XNVpYyrRaFq4GFHVAdE2gy)
-- 進行: [Project「Futaba」](https://github.com/users/caffelatte23/projects/1)・Milestone・Issue
-- 変更履歴: [CHANGELOG.md](CHANGELOG.md)
+Futaba（双葉）は、思いついたことをすぐ書き留めるためのアイデア帳です。Android アプリと Chrome 拡張があり、同じ Google アカウントでメモが同期されます。
+
+個人で使うために作っているアプリで、ストアでは配布していません。使うには、自分の Firebase プロジェクトを用意してビルドします。
 
 ## できること
 
-- 開いたらすぐ書ける入力欄。新しい順に流れる一覧、日付区切り
-- `#ラベル` で分類（1件に複数）。ドロワーでラベル別・ピン留め・ラベルなしを表示
-- 全文検索、複数選択でラベル付け・削除、30日間の「最近削除したもの」
-- ホーム画面ウィジェット、クイック設定タイル、共有シートから追加
-- Chrome 拡張: ポップアップで書く、右クリック「Futabaに追加」で選択文字とページ URL を追加
-- Google アカウントで端末とブラウザの間を同期。オフラインでも書け、つながったときに送られる
+**書く**
 
-## 構成
+- アプリを開くとすぐ入力欄。下書きは自動で保存
+- ホーム画面ウィジェット、クイック設定タイル、他のアプリの共有メニューからも追加
+- Chrome 拡張のポップアップで書く。右クリックの「Futabaに追加」で、選択した文字とページの URL を保存
+- オフラインでも書けて、つながったときに同期（Android）
 
-| ディレクトリ | 内容 |
-|---|---|
-| `android/` | Android アプリ（Kotlin・Jetpack Compose・Material 3・Hilt・Navigation 3・Glance） |
-| `extension/` | Chrome 拡張（Manifest V3・WXT・TypeScript） |
-| `mcp/` | 読み取り専用 MCP サーバー（Node.js・stdio）。[設定とクライアント登録](mcp/README.md) |
-| `firebase/` | Firestore のセキュリティルールとそのテスト |
-| `spec/` | Android と拡張で共有するテストケース（`#ラベル` の判定） |
-| `scripts/` | 検査・Gradle 起動の補助 |
+**整理する**
 
-バックエンドは Firebase（Auth・Firestore、Spark 無料プラン）。端末内 DB は持たず、Firestore のオフラインキャッシュを手元の正本にする。
+- 本文に `#ラベル` と書くか、入力中にラベルを選んで分類。1 件に複数付けられる
+- ピン留め、複数選択でのラベル付けと削除
+- 削除したメモは 30 日間、元に戻せる
 
-## セットアップ
+**見返す**
 
-リポジトリのルートで `mise.toml` を確認してから実行する。
+- 全文検索とラベル別の表示
+- 30 日より前のメモを 1 件表示するウィジェット「むかしのメモ」
+- メモに含まれる https リンクのページタイトルを表示
+- Markdown での書き出し
+
+**AI とつなぐ**
+
+- Claude Code や Codex からメモを検索・閲覧できる、読み取り専用の [MCP サーバー](mcp/README.md)
+
+これまでの変更は [CHANGELOG.md](CHANGELOG.md) にあります。
+
+## 自分の環境で動かす
+
+### 必要なもの
+
+- Android 8.0 以降の端末と Android SDK（アプリを使う場合）
+- Chrome（拡張を使う場合）
+- [mise](https://mise.jdx.dev/)（Node.js・pnpm・Java・Firebase CLI を入れるため）
+- Firebase プロジェクト
+
+### 1. ツールと依存パッケージを入れる
 
 ```sh
+git clone https://github.com/caffelatte23/futaba.git
+cd futaba
 mise trust ./mise.toml
 mise install
 mise exec -- pnpm install
 ```
 
-Firebase を初めて利用するときは `mise exec -- firebase login` でログインする。
+### 2. Firebase を用意する
 
-秘密情報はリポジトリに入れない（gitignore 済み）: `android/app/google-services.json`、`extension/.env`、`android/keystore.properties` と署名鍵。
+1. [Firebase コンソール](https://console.firebase.google.com/)でプロジェクトを作ります。
+2. Authentication で Google ログインを有効にします。
+3. Firestore を本番環境モードで作ります。
+4. セキュリティルールを反映します。メモは本人だけが読み書きできます。
 
-## 検査
+```sh
+mise exec -- firebase login
+mise exec -- firebase deploy --only firestore --config firebase/firebase.json --project <プロジェクトID>
+```
 
-GitHub Actions は使わない。lefthook の pre-push で `pnpm check`（ktlint・detekt・Android Lint・単体テスト・oxlint・tsc・ルールテスト）が走る。端末とエミュレータを使う検査は `pnpm check:device`。
+### 3. Android アプリを入れる
 
-## 配布
+1. Firebase に Android アプリ `io.github.caffelatte23.futaba` を追加し、ビルドに使う署名鍵の SHA-1 を登録します。
+2. `google-services.json` をダウンロードして `android/app/` に置きます。
+3. 端末をつないで、デバッグ版をインストールします。
 
-- Android: 署名済みリリース APK を端末へ直接インストール（`android/keystore.properties` で署名）
-- Chrome 拡張: `pnpm -C extension build` の出力 `extension/.output/chrome-mv3` をパッケージ化せずに読み込む
+```sh
+mise exec -- node scripts/gradlew.mjs installDebug
+```
 
-## 開発の進め方
+リリース版を作る場合は、`android/keystore.properties.example` をもとに `android/keystore.properties` を作り、`installDebug` の代わりに `assembleRelease` を実行します。APK は `android/app/build/outputs/apk/release/` にできます。
 
-1 Issue ＝ 1 ブランチ、main へは PR 経由。手順は `AGENTS.md` と `.claude/skills/`。設計メモと実装計画（`docs/`）は手元だけで管理し、リポジトリには入れない。
+### 4. Chrome 拡張を入れる
+
+1. Firebase にウェブアプリを追加します。
+2. `extension/.env.example` をもとに `extension/.env` を作り、ウェブアプリの設定値と、ウェブ用 OAuth クライアントの ID を入れます。
+3. Google Cloud コンソールで、その OAuth クライアントの承認済みのリダイレクト URI に `https://cngnbcfpgboejngepilblodgccopmahc.chromiumapp.org/` を追加します。
+4. ビルドします。
+
+```sh
+mise exec -- pnpm --filter extension build
+```
+
+5. `chrome://extensions` でデベロッパーモードをオンにし、「パッケージ化されていない拡張機能を読み込む」から `extension/.output/chrome-mv3` を選びます。
+
+## 構成
+
+| ディレクトリ | 内容 |
+|---|---|
+| `android/` | Android アプリ（Kotlin・Jetpack Compose・Material 3・Hilt・Glance） |
+| `extension/` | Chrome 拡張（Manifest V3・WXT・TypeScript） |
+| `mcp/` | 読み取り専用の MCP サーバー（Node.js・TypeScript） |
+| `firebase/` | Firestore のセキュリティルールとテスト |
+| `spec/` | Android と拡張で共有する `#ラベル` 判定のテストケース |
+| `scripts/` | 検査とビルドの補助スクリプト |
+
+データは Firebase（Authentication・Firestore）に保存します。Android アプリのオフライン対応には、Firestore の端末内キャッシュを使っています。
+
+`mise exec -- pnpm check` で、静的解析と単体テスト、セキュリティルールのテストをまとめて実行できます。
+
+## ライセンス
+
+[MIT License](LICENSE)
+
+Android アプリのアイコンの一部は Google の [Material Icons](https://github.com/google/material-design-icons)、`android/gradle/wrapper/` と `android/gradlew*` は [Gradle](https://github.com/gradle/gradle) のもので、どちらも [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) です。
