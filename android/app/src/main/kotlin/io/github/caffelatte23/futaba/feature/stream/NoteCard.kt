@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +19,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -46,6 +49,7 @@ fun NoteCard(
     modifier: Modifier = Modifier,
     body: AnnotatedString = AnnotatedString(note.text),
     selected: Boolean = false,
+    selecting: Boolean = false,
     onLongClick: (() -> Unit)? = null,
 ) {
     Surface(
@@ -65,7 +69,10 @@ fun NoteCard(
                 maxLines = BODY_MAX_LINES,
                 overflow = TextOverflow.Ellipsis,
             )
-            note.linkPreview()?.let { LinkRow(it) }
+            note.linkPreview()?.let {
+                // While selecting, the link row behaves like the rest of the card.
+                LinkRow(it, onSelectClick = if (selecting) onClick else null, onLongClick = onLongClick)
+            }
             Text(
                 note.createdAt.atZone(ZoneId.systemDefault()).format(timeFormat),
                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = FutabaMono),
@@ -84,18 +91,43 @@ fun NoteCard(
     }
 }
 
-/** Title (two lines at most) and domain of the note's first URL. */
+/**
+ * Title (two lines at most) and domain of the note's first URL. Tap opens the page, or calls
+ * [onSelectClick] instead when given (selection mode).
+ */
 @Composable
 fun LinkRow(
     preview: LinkPreview,
     modifier: Modifier = Modifier,
+    onSelectClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
+    val uriHandler = LocalUriHandler.current
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(LocalLinkRowColors.current.background, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .background(LocalLinkRowColors.current.background)
+                .combinedClickable(
+                    onClickLabel = if (onSelectClick == null) "リンクを開く" else null,
+                    onLongClick = onLongClick,
+                    onClick = {
+                        if (onSelectClick != null) {
+                            onSelectClick()
+                        } else {
+                            try {
+                                uriHandler.openUri(preview.url)
+                            } catch (_: IllegalArgumentException) {
+                                // AndroidUriHandler: no app can handle the link
+                            } catch (_: SecurityException) {
+                                // the target activity refused to launch
+                            }
+                        }
+                    },
+                ).padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(

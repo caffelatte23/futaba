@@ -34,7 +34,7 @@ class LinksTest {
     @Test
     fun previewNeedsTitleAndMatchingFirstUrl() {
         val note = note("memo https://www.example.com/p", "https://www.example.com/p", " Title ")
-        assertThat(note.linkPreview()).isEqualTo(LinkPreview("Title", "example.com"))
+        assertThat(note.linkPreview()).isEqualTo(LinkPreview("Title", "example.com", "https://www.example.com/p"))
         assertThat(note.copy(linkTitle = null).linkPreview()).isNull()
         assertThat(note.copy(text = "memo https://other.test").linkPreview()).isNull()
         assertThat(note.copy(linkUrl = null).linkPreview()).isNull()
