@@ -1,9 +1,12 @@
 package io.github.caffelatte23.futaba.feature.stream
 
-import android.content.ActivityNotFoundException
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
@@ -90,10 +93,25 @@ class LinkRowClickTest {
             selecting = false,
             handler =
                 object : UriHandler {
-                    override fun openUri(uri: String): Unit = throw ActivityNotFoundException()
+                    override fun openUri(uri: String) {
+                        opened += uri
+                        throw IllegalArgumentException("no app")
+                    }
                 },
         )
         compose.onNodeWithText("Title").performClick()
+        assertThat(opened).containsExactly(url)
         assertThat(cardClicks).isEqualTo(0)
+    }
+
+    @Test
+    fun cardAndLinkRowKeepSeparateClickActions() {
+        show(selecting = false)
+        compose.onNodeWithText("memo", substring = true).assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
+        compose.onNodeWithText("Title").assert(
+            SemanticsMatcher("onClick label is リンクを開く") {
+                it.config.getOrNull(SemanticsActions.OnClick)?.label == "リンクを開く"
+            },
+        )
     }
 }

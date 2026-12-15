@@ -115,8 +115,17 @@ fun LinkRow(
                     onClickLabel = if (onSelectClick == null) "リンクを開く" else null,
                     onLongClick = onLongClick,
                     onClick = {
-                        // openUri throws when no app can handle the link.
-                        onSelectClick?.invoke() ?: runCatching { uriHandler.openUri(preview.url) }
+                        if (onSelectClick != null) {
+                            onSelectClick()
+                        } else {
+                            try {
+                                uriHandler.openUri(preview.url)
+                            } catch (_: IllegalArgumentException) {
+                                // AndroidUriHandler: no app can handle the link
+                            } catch (_: SecurityException) {
+                                // the target activity refused to launch
+                            }
+                        }
                     },
                 ).padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
