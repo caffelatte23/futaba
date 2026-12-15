@@ -19,7 +19,7 @@ class LinkRowThemeTest {
         compose.setContent {
             FutabaTheme(darkTheme = true) {
                 background = LocalLinkRowColors.current.background
-                LinkRow(LinkPreview("Title", "example.com"))
+                LinkRow(LinkPreview("Title", "example.com", "https://example.com"))
             }
         }
         compose.onNodeWithText("Title").assertExists()

@@ -43,11 +43,12 @@ fun linkChange(
 data class LinkPreview(
     val title: String,
     val domain: String,
+    val url: String,
 )
 
 /** The link row of a note: only when a title was stored for the URL the text still starts with. */
 fun Note.linkPreview(): LinkPreview? {
     val url = linkUrl?.takeIf { it == firstUrl(text) } ?: return null
     val shownTitle = linkTitle?.trim()?.takeIf { it.isNotEmpty() }
-    return shownTitle?.let { LinkPreview(it, hostOf(url)?.removePrefix("www.") ?: url) }
+    return shownTitle?.let { LinkPreview(it, hostOf(url)?.removePrefix("www.") ?: url, url) }
 }

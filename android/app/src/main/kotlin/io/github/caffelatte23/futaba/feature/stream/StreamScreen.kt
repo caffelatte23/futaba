@@ -301,7 +301,13 @@ private fun StreamList(
     val entering = rememberEntering(state)
     val noteRow: @Composable (Note, Modifier) -> Unit = { note, rowModifier ->
         AnimatedNote(note.id in entering, rowModifier) {
-            NoteCard(note, state.labelNames, { onTap(note.id) }, selected = note.id in state.selection) {
+            NoteCard(
+                note,
+                state.labelNames,
+                { onTap(note.id) },
+                selected = note.id in state.selection,
+                selecting = state.selection.isNotEmpty(),
+            ) {
                 onLongPress(note.id)
             }
         }
