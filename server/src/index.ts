@@ -1,13 +1,17 @@
 import { createRemoteJWKSet, type JWTVerifyGetKey } from 'jose';
 
-import { InvalidTokenError, verifyGoogleIdToken } from './platform/google.ts';
+import {
+  InvalidTokenError,
+  UpstreamUnavailableError,
+  verifyGoogleIdToken,
+} from './platform/google.ts';
 import { createSession, deleteSession } from './platform/session.ts';
 
 const googleKeys = createRemoteJWKSet(
   new URL('https://www.googleapis.com/oauth2/v3/certs'),
 );
 
-function list(value: string) {
+function list(value = '') {
   return value
     .split(',')
     .map((item) => item.trim())
@@ -16,7 +20,8 @@ function list(value: string) {
 
 export async function handleRequest(
   request: Request,
-  env: Pick<Env, 'DB' | 'ALLOWED_EMAILS' | 'GOOGLE_CLIENT_IDS'>,
+  env: Pick<Env, 'DB'> &
+    Partial<Pick<Env, 'ALLOWED_EMAILS' | 'GOOGLE_CLIENT_IDS'>>,
   jwks: JWTVerifyGetKey,
 ): Promise<Response> {
   if (new URL(request.url).pathname !== '/v1/session')
@@ -49,7 +54,7 @@ export async function handleRequest(
       audiences: list(env.GOOGLE_CLIENT_IDS),
       jwks,
     });
-    const allowed = list(env.ALLOWED_EMAILS ?? '').some(
+    const allowed = list(env.ALLOWED_EMAILS).some(
       (item) => item.toLowerCase() === email.toLowerCase(),
     );
     const uid = allowed
@@ -70,6 +75,12 @@ export async function handleRequest(
   } catch (error) {
     if (error instanceof InvalidTokenError) {
       return Response.json({ error: 'invalid_token' }, { status: 401 });
+    }
+    if (error instanceof UpstreamUnavailableError) {
+      return Response.json(
+        { error: 'unavailable' },
+        { status: 503, headers: { 'Retry-After': '30' } },
+      );
     }
     throw error;
   }

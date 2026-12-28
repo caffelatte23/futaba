@@ -1,6 +1,7 @@
 import { applyD1Migrations } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import {
+  base64url,
   createLocalJWKSet,
   exportJWK,
   generateKeyPair,
@@ -63,14 +64,19 @@ function sign(claims: JWTPayload = {}) {
     .sign(keys.privateKey);
 }
 
-function post(idToken: string, client = 'extension') {
+function post(
+  idToken: string,
+  client = 'extension',
+  config: Parameters<typeof handleRequest>[1] = bindings,
+  getKey: Parameters<typeof handleRequest>[2] = jwks,
+) {
   return handleRequest(
     new Request(url, {
       method: 'POST',
       body: JSON.stringify({ idToken, client, uid: 'ignored' }),
     }),
-    bindings,
-    jwks,
+    config,
+    getKey,
   );
 }
 
@@ -98,6 +104,7 @@ test.each([
   ['rejectsUnknownAudience', { aud: 'unknown' }],
   ['rejectsWrongIssuer', { iss: 'wrong' }],
   ['rejectsUnverifiedEmail', { email_verified: false }],
+  ['rejectsStringVerification', { email_verified: 'true' }],
   ['requiresExpiration', { exp: undefined }],
   ['requiresSubject', { sub: '' }],
   ['requiresEmail', { email: '' }],
@@ -202,4 +209,66 @@ test('logoutInvalidatesToken', async () => {
 });
 test('rejectsOversizedRequest', async () => {
   expect((await post('x'.repeat(1_000_000))).status).toBe(413);
+});
+
+test('reportsUnavailableKeys', async () => {
+  const response = await post(await sign(), 'extension', bindings, async () => {
+    throw new TypeError('fetch failed');
+  });
+  expect(response.status).toBe(503);
+  expect(response.headers.get('Retry-After')).toBe('30');
+  expect(await response.json()).toEqual({ error: 'unavailable' });
+});
+
+test('allowsClockSkew', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  await login({ nbf: now + 60 });
+  await login({ exp: now - 30 });
+  await invalid(await sign({ exp: now - 60 }));
+});
+
+test.each(['', undefined])('rejects client IDs setting %s', async (value) => {
+  const config = { ...bindings, GOOGLE_CLIENT_IDS: value };
+  expect((await post(await sign(), 'extension', config)).status).toBe(401);
+});
+
+test.each(['', undefined])(
+  'blocks registration for allowlist %s',
+  async (value) => {
+    const config = { ...bindings, ALLOWED_EMAILS: value };
+    expect((await post(await sign(), 'extension', config)).status).toBe(403);
+    expect(await env.DB.prepare('SELECT uid FROM users').first()).toBeNull();
+  },
+);
+
+test('removedEmailStillSignsInBySubject', async () => {
+  const { uid } = await login();
+  const response = await post(await sign(), 'extension', {
+    ...bindings,
+    ALLOWED_EMAILS: '',
+  });
+  expect(response.status).toBe(200);
+  expect((await response.json<{ uid: string }>()).uid).toBe(uid);
+});
+
+test.each(['HS256', 'none'])('rejects %s', async (alg) => {
+  const payload = (await sign()).split('.')[1];
+  const input = base64url.encode(JSON.stringify({ alg })) + '.' + payload;
+  await invalid(input + (alg === 'none' ? '.' : '.AAAA'));
+});
+
+test('failedExtensionKeepsSessionValid', async () => {
+  const { token, uid } = await login();
+  const { created_at, expires_at } = await session();
+  await env.DB.prepare(
+    "CREATE TRIGGER fail_extension BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'extension failed'); END",
+  ).run();
+  try {
+    expect(
+      await readSession(env.DB, bearer(token), created_at + 2 * day),
+    ).toEqual({ uid });
+    expect((await session()).expires_at).toBe(expires_at);
+  } finally {
+    await env.DB.prepare('DROP TRIGGER fail_extension').run();
+  }
 });

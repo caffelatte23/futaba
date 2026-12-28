@@ -48,12 +48,16 @@ export async function readSession(
     .first<{ uid: string; expires_at: number }>();
   if (!row) return null;
   if (row.expires_at < now + 364 * day) {
-    await db
-      .prepare(
-        'UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at = ?',
-      )
-      .bind(now + 365 * day, key, row.expires_at)
-      .run();
+    try {
+      await db
+        .prepare(
+          'UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at = ?',
+        )
+        .bind(now + 365 * day, key, row.expires_at)
+        .run();
+    } catch {
+      // The session is valid until its original expiry. Retry on the next request.
+    }
   }
   return { uid: row.uid };
 }
