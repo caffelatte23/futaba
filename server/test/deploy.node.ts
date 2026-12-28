@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { test } from 'node:test';
 import { run } from '../cf.ts';
 import { databaseId, localId } from '../settings.ts';
@@ -30,7 +32,33 @@ for (const [mode, worker] of [['development', 'futaba-dev'], ['production', 'fut
     run(['secrets', mode], cf, { FUTABA_ALLOWED_EMAILS: 'dummy@example.invalid' });
     assert.deepEqual(calls, [[
       ['workers', 'secrets', 'update', 'ALLOWED_EMAILS', '--worker', worker, '--type', 'secret_text'],
+      {},
       'dummy@example.invalid',
     ]]);
+  });
+
+  test(mode + ' keeps deploy secrets in a temporary file even on failure', () => {
+    const env = { FUTABA_ALLOWED_EMAILS: 'dummy@example.invalid', FUTABA_EXTRA: 'excluded', PATH: 'keep' };
+    let file = '';
+    const deploy = () => run(['deploy', mode], (args, childEnv) => {
+      assert.deepEqual(childEnv, { PATH: 'keep' });
+      if (args[0] === 'd1') {
+        assert.deepEqual(args, ['d1', 'migrations', 'apply', 'target']);
+        return;
+      }
+      assert.ok(args[4]);
+      file = args[4];
+      assert.deepEqual(args, ['deploy', '--mode', mode, '--secrets-file', file]);
+      for (const value of [env.FUTABA_ALLOWED_EMAILS, env.FUTABA_EXTRA]) {
+        assert.ok(!file.includes(value));
+      }
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ALLOWED_EMAILS: env.FUTABA_ALLOWED_EMAILS });
+      if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
+      if (mode === 'production') throw new Error('deploy failed');
+    }, env, (target) => target === mode ? { D1_DATABASE_ID: 'target' } : {});
+    if (mode === 'production') assert.throws(deploy, /deploy failed/);
+    else deploy();
+    assert.ok(file);
+    assert.ok(!existsSync(dirname(file)));
   });
 }
