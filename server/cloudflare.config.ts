@@ -1,19 +1,19 @@
 import { bindings, defineConfig } from 'cf/config';
 import * as entrypoint from './src/index.ts' with { type: 'cf-worker' };
 
-import { localId, settings } from './settings.ts';
+import { databaseId, secretBindings, settings, workerName } from './settings.ts';
 
-export default defineConfig(({ mode }) => {
-  const { D1_DATABASE_ID, GOOGLE_CLIENT_IDS } = settings(mode ?? 'dev');
+export default defineConfig(({ mode = 'development' }) => {
+  const { D1_DATABASE_ID, GOOGLE_CLIENT_IDS } = settings(mode);
   return {
     worker: {
-      name: mode === 'production' ? 'futaba' : 'futaba-dev',
+      name: workerName(mode),
       entrypoint,
       compatibilityDate: '2026-12-01',
       workersDev: true,
       env: {
-        DB: bindings.d1({ id: D1_DATABASE_ID || localId }),
-        ALLOWED_EMAILS: bindings.secret(),
+        DB: bindings.d1({ id: databaseId(mode, D1_DATABASE_ID) }),
+        ...secretBindings,
         GOOGLE_CLIENT_IDS: bindings.text(GOOGLE_CLIENT_IDS ?? ''),
       },
     },
