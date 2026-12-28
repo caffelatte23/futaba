@@ -100,6 +100,7 @@ async function sync(
   );
 }
 
+/** Earlier batches may have committed. Retry with stable entity IDs and fresh seqs from nextSeq. */
 export function sendOps(build: (nextSeq: number) => Op[]): Promise<void> {
   return serialized(async () => {
     const { nextSeq = 1 } = await local.get('nextSeq');
@@ -167,7 +168,8 @@ export function refreshLabels(): Promise<StoredLabel[]> {
     for (const label of cache.labels ?? []) labels.set(label.id, label);
     for (;;) {
       const page = await sync([], since, epoch);
-      if (page.more && !(page.rev > since)) throw new ApiError('temporary');
+      const cursor = page.full ? 0 : since;
+      if (page.more && !(page.rev > cursor)) throw new ApiError('temporary');
       if (page.full) labels.clear();
       for (const label of page.labels) {
         if (label.deleted) labels.delete(label.id);
@@ -181,7 +183,7 @@ export function refreshLabels(): Promise<StoredLabel[]> {
       if (!page.more) break;
     }
     const sorted = [...labels.values()].sort(
-      (a, b) => a.order - b.order || a.id.localeCompare(b.id),
+      (a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
     await local.set({ labels: sorted, since, epoch });
     return sorted;

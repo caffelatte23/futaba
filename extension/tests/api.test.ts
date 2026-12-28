@@ -139,7 +139,7 @@ it('replaces the cache across all pages of a full pull', async () => {
   Object.assign(data, {
     labels: [{ ...label, id: 'old' }],
     epoch: 'old',
-    since: 0,
+    since: 9,
   });
   const other = { ...label, id: 'b', order: 0 };
   request
@@ -301,6 +301,19 @@ it('resets the label cache on user switch', async () => {
   });
 });
 
+it('continues a full pull when ahead of the same epoch', async () => {
+  Object.assign(data, { since: 1000, epoch: 'e' });
+  request
+    .mockResolvedValueOnce(
+      Response.json({ ...page, full: true, more: true, rev: 500 }),
+    )
+    .mockResolvedValueOnce(Response.json({ ...page, rev: 501 }));
+  await refreshLabels();
+  expect(body(0)).toMatchObject({ since: 1000, epoch: 'e' });
+  expect(body(1)).toMatchObject({ since: 500, epoch: 'e' });
+  expect(data.since).toBe(501);
+});
+
 it('stops on a stalled cursor', async () => {
   data.since = 1;
   request
@@ -315,6 +328,13 @@ it('orders ties by id', async () => {
   data.labels = [other, label];
   request.mockResolvedValueOnce(Response.json(page));
   expect(await refreshLabels()).toEqual([label, other]);
+});
+
+it('orders ties by id in code unit order', async () => {
+  const other = { ...label, id: 'Z' };
+  data.labels = [label, other];
+  request.mockResolvedValueOnce(Response.json(page));
+  expect(await refreshLabels()).toEqual([other, label]);
 });
 
 it('aborts a hung fetch and lets the next send use a fresh seq', async () => {
