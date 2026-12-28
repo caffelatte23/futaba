@@ -16,3 +16,10 @@ extension/.keys/
 .superpowers/
 docs/
 android/.kotlin/
+server/.env*
+!server/.env.example
+server/.dev.vars*
+!server/.dev.vars.example
+.cloudflare/
+server/import/
+server/dist/
