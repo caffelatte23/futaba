@@ -365,7 +365,7 @@ class RoomNoteRepository
                                 id,
                                 name,
                                 DEFAULT_LABEL_COLOR,
-                                nextLabelOrder(s.labels.values),
+                                nextLabelOrder(s.labels.values.maxOfOrNull(Label::order)),
                             ),
                         )
                     }
@@ -403,7 +403,7 @@ class RoomNoteRepository
             enqueue(op) { u ->
                 commit(u) { s ->
                     check(id in s.labels) { "label no longer exists" }
-                    listOf(SyncOp.LabelPatch(UNASSIGNED_SEQ, id, set(s)))
+                    planLabelPatch(s, id, set(s))
                 }
             }.await()
         }

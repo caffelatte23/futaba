@@ -140,6 +140,24 @@ class NoteOpsTest {
         assertThat(orders.all { it in min..max && it >= top.order }).isTrue()
     }
 
+    @Test
+    fun labelPatchSendsOnlyFieldsThatDiffer() {
+        val s = LocalSnapshot(emptyMap(), mapOf("a" to Label("a", "Alpha", "red", 0)))
+        val set = { name: String, color: String ->
+            buildJsonObject {
+                put("name", JsonPrimitive(name))
+                put("color", JsonPrimitive(color))
+            }
+        }
+
+        assertThat(planLabelPatch(s, "a", set("Alpha", "red"))).isEmpty()
+        assertThat((planLabelPatch(s, "a", set("ALPHA", "red")).single() as SyncOp.LabelPatch).set)
+            .isEqualTo(buildJsonObject { put("name", JsonPrimitive("ALPHA")) })
+        assertThat((planLabelPatch(s, "a", set("Alpha", "blue")).single() as SyncOp.LabelPatch).set)
+            .isEqualTo(buildJsonObject { put("color", JsonPrimitive("blue")) })
+        assertThrows(IllegalStateException::class.java) { planLabelPatch(s, "zz", set("x", "y")) }
+    }
+
     private fun specLimits() =
         Json
             .parseToJsonElement(File(System.getProperty("specDir"), "sync.json").readText())

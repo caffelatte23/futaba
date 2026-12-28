@@ -8,6 +8,7 @@ import io.github.caffelatte23.futaba.core.data.local.FutabaDatabase
 import io.github.caffelatte23.futaba.core.data.local.deviceId
 import io.github.caffelatte23.futaba.core.data.local.pendingOps
 import io.github.caffelatte23.futaba.core.data.local.toEntity
+import io.github.caffelatte23.futaba.core.data.local.toNote
 import io.github.caffelatte23.futaba.core.data.sync.SyncOp
 import io.github.caffelatte23.futaba.core.domain.filterNotes
 import io.github.caffelatte23.futaba.core.link.LinkTitleScheduler
@@ -652,7 +653,11 @@ class RoomNoteRepositoryTest {
             .inOrder()
         val patches = outbox().drop(sent).filterIsInstance<SyncOp.LabelPatch>()
         assertThat(patches.map { it.id }).containsExactly(c, b).inOrder()
-        assertThat(patches.map { it.set["order"] }).containsExactly(JsonPrimitive(1), JsonPrimitive(2)).inOrder()
+        assertThat(patches.map { it.set })
+            .containsExactly(
+                buildJsonObject { put("order", JsonPrimitive(1)) },
+                buildJsonObject { put("order", JsonPrimitive(2)) },
+            ).inOrder()
     }
 
     @Test
@@ -691,6 +696,37 @@ class RoomNoteRepositoryTest {
         assertThat(repo.notes.await { n -> n.all { it.labelIds.isEmpty() } }.map { it.id })
             .containsExactly(live, trashed)
         assertThat(outbox().drop(sent).map { it::class.simpleName }).containsExactly("LabelDelete")
+        assertThat(storedLabelIds(live)).isEmpty()
+        assertThat(storedLabelIds(trashed)).isEmpty()
+    }
+
+    private fun storedLabelIds(noteId: String) =
+        runBlocking {
+            db
+                .dao()
+                .notes(UID, listOf(noteId))
+                .single()
+                .toNote()
+                .labelIds
+        }
+
+    @Test
+    fun renameAndColourToTheCurrentValueWriteNothing() {
+        val id = newLabel("Work")
+        runBlocking { repo.setLabelColor(id, "red") }
+        settle()
+        val sent = outbox().size
+        val callbacks = writes.get()
+
+        runBlocking { repo.renameLabel(id, "Work") }
+        runBlocking { repo.setLabelColor(id, "red") }
+        settle()
+
+        assertThat(outbox()).hasSize(sent)
+        assertThat(writes.get()).isEqualTo(callbacks)
+        runBlocking { repo.renameLabel(id, "WORK") }
+        assertThat(outbox()).hasSize(sent + 1)
+        assertThat(writes.get()).isEqualTo(callbacks + 1)
     }
 
     @Test
@@ -705,6 +741,8 @@ class RoomNoteRepositoryTest {
         val deleted = runBlocking { repo.deleteLabelForUndo(label.id) }
         assertThat(deleted.noteIds).containsExactly(live, trashed)
         assertThat(repo.labels.await { it.isEmpty() }).isEmpty()
+        assertThat(storedLabelIds(live)).isEmpty()
+        assertThat(storedLabelIds(trashed)).isEmpty()
 
         runBlocking { repo.restoreLabel(deleted) }
 
@@ -712,6 +750,8 @@ class RoomNoteRepositoryTest {
         val notes = repo.notes.await { n -> n.count { label.id in it.labelIds } == 2 }
         assertThat(notes.filter { label.id in it.labelIds }.map { it.id }).containsExactly(live, trashed)
         assertThat(notes.single { it.id == other }.labelIds).isEmpty()
+        assertThat(storedLabelIds(live)).containsExactly(label.id)
+        assertThat(storedLabelIds(trashed)).containsExactly(label.id)
     }
 
     @Test
@@ -736,7 +776,11 @@ class RoomNoteRepositoryTest {
         ).isEqualTo(kept)
         val ops = outbox().drop(sent)
         assertThat(ops.map { it::class.simpleName }).containsExactly("LabelPut", "NotePatch").inOrder()
-        assertThat((ops[1] as SyncOp.NotePatch).id).isEqualTo(kept)
+        val patch = ops[1] as SyncOp.NotePatch
+        assertThat(patch.id).isEqualTo(kept)
+        assertThat(patch.addLabels).containsExactly(label.id)
+        assertThat(patch.removeLabels).isEmpty()
+        assertThat(patch.set).isEmpty()
     }
 
     @Test
