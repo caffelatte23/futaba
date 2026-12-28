@@ -1,0 +1,99 @@
+package io.github.caffelatte23.futaba.core.data
+
+import com.google.common.truth.Truth.assertThat
+import io.github.caffelatte23.futaba.core.data.sync.LocalSnapshot
+import io.github.caffelatte23.futaba.core.data.sync.SyncOp
+import io.github.caffelatte23.futaba.core.model.Label
+import io.github.caffelatte23.futaba.core.model.Note
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import org.junit.Test
+import java.time.Instant
+
+class NoteOpsTest {
+    private val a = Label("a", "Alpha", DEFAULT_LABEL_COLOR, 0)
+    private val b = Label("b", "Beta", DEFAULT_LABEL_COLOR, 1)
+    private val manual = Label("m", "Manual", DEFAULT_LABEL_COLOR, 2)
+
+    private fun note(
+        text: String,
+        labelIds: List<String>,
+        linkUrl: String? = null,
+        linkTitle: String? = null,
+    ) = Note("n", text, labelIds, false, Instant.ofEpochMilli(1), Instant.ofEpochMilli(1), null, linkUrl, linkTitle)
+
+    private fun snapshot(note: Note) =
+        LocalSnapshot(mapOf(note.id to note), listOf(a, b, manual).associateBy(Label::id))
+
+    private var counter = 0
+    private val newId = { "new${counter++}" }
+
+    @Test
+    fun editTextSendsOnlyChangedLabels() {
+        val ops = planUpdateText(snapshot(note("x #Alpha", listOf("a", "m"))), "n", "x #Beta", NOW, newId)
+
+        assertThat(ops).containsExactly(
+            SyncOp.NotePatch(
+                0,
+                "n",
+                buildJsonObject {
+                    put("text", JsonPrimitive("x #Beta"))
+                    put("updatedAt", JsonPrimitive(NOW))
+                },
+                addLabels = listOf("b"),
+                removeLabels = listOf("a"),
+            ),
+        )
+    }
+
+    @Test
+    fun editTextWithNothingChangedSendsNothing() {
+        assertThat(planUpdateText(snapshot(note("x #Alpha", listOf("a"))), "n", "x #Alpha", NOW, newId)).isEmpty()
+    }
+
+    @Test
+    fun editTextCreatesMissingLabelFirstAndKeepsOrder() {
+        val ops = planUpdateText(snapshot(note("x", emptyList())), "n", "x #Gamma", NOW, newId)
+
+        assertThat(ops[0]).isEqualTo(SyncOp.LabelPut(0, "new0", "Gamma", DEFAULT_LABEL_COLOR, 3))
+        assertThat((ops[1] as SyncOp.NotePatch).addLabels).containsExactly("new0")
+    }
+
+    @Test
+    fun editTextThatDropsTheUrlClearsOnlyTheStoredLinkFields() {
+        val old = note("see https://e.com/a", emptyList(), linkUrl = "https://e.com/a")
+        val patch = planUpdateText(snapshot(old), "n", "plain", NOW, newId).single() as SyncOp.NotePatch
+
+        assertThat(patch.set).isEqualTo(
+            buildJsonObject {
+                put("text", JsonPrimitive("plain"))
+                put("updatedAt", JsonPrimitive(NOW))
+                put("linkUrl", JsonNull)
+            },
+        )
+    }
+
+    @Test
+    fun addAttachesOnlyKnownExtraLabelsAndCreatesNewNames() {
+        val ops =
+            planAdd(
+                LocalSnapshot(emptyMap(), mapOf("a" to a)),
+                "id",
+                "t #alpha",
+                listOf("a", "bogus"),
+                listOf("Z"),
+                NOW,
+                newId,
+            )
+
+        assertThat(ops[0]).isEqualTo(SyncOp.LabelPut(0, "new0", "Z", DEFAULT_LABEL_COLOR, 1))
+        val create = ops[1] as SyncOp.NoteCreate
+        assertThat(create.labelIds).containsExactly("a", "new0")
+        assertThat(create.createdAt).isEqualTo(NOW)
+    }
+
+    private companion object {
+        const val NOW = 1_000L
+    }
+}
