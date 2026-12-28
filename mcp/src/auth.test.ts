@@ -7,6 +7,7 @@ import { expect, test } from 'vitest';
 
 import { loadRefreshToken, saveRefreshToken } from './auth.ts';
 
+// Spawns PowerShell for the ACL checks on Windows, which takes several seconds on a busy machine.
 test('saves and replaces the refresh token with user-only permissions', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'futaba-token-'));
   const file = join(directory, 'futaba-mcp', 'token.json');
@@ -38,4 +39,4 @@ test('saves and replaces the refresh token with user-only permissions', async ()
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-});
+}, 30_000);
