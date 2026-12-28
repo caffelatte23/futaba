@@ -20,5 +20,8 @@
     "db:local": "node cf.ts db:local",
     "deploy:dev": "pnpm run check && node cf.ts deploy dev",
     "deploy:production": "pnpm run check && node cf.ts deploy production"
+  },
+  "dependencies": {
+    "jose": "^6.3.1"
   }
 }
