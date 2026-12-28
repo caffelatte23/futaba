@@ -46,6 +46,7 @@ import dagger.hilt.android.EntryPointAccessors
 import io.github.caffelatte23.futaba.EXTRA_OPEN_NOTE
 import io.github.caffelatte23.futaba.MainActivity
 import io.github.caffelatte23.futaba.R
+import io.github.caffelatte23.futaba.core.data.NoteRepository
 import io.github.caffelatte23.futaba.core.designsystem.FutabaColors
 import io.github.caffelatte23.futaba.core.designsystem.FutabaRecallWidgetColors
 import io.github.caffelatte23.futaba.core.designsystem.FutabaTypography
@@ -136,6 +137,13 @@ private data class RecallDisplay(
     val showEmpty: Boolean = false,
 )
 
+internal suspend fun storedRecallPick(
+    repository: NoteRepository,
+    id: String?,
+    now: Instant,
+    zone: ZoneId,
+): Note? = id?.let { repository.note(it) }?.takeIf { it.isRecallCandidate(now.atZone(zone).toLocalDate(), zone) }
+
 private fun recallDisplays(
     context: Context,
     wide: Boolean,
@@ -148,12 +156,7 @@ private fun recallDisplays(
 
     return recallSelections(
         repository.notes,
-        storedPick = {
-            preferences.storedRecallNoteId
-                .first()
-                ?.let { entryPoint.firestoreNoteRepository().cachedNote(it) }
-                ?.takeIf { it.isRecallCandidate(now.atZone(zone).toLocalDate(), zone) }
-        },
+        storedPick = { storedRecallPick(repository, preferences.storedRecallNoteId.first(), now, zone) },
         pick = { preferences.recallNote(it, now, zone) },
     ).map { (note, loaded) ->
         if (note == null) {

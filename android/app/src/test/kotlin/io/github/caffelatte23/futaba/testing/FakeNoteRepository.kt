@@ -143,6 +143,18 @@ class FakeNoteRepository(
 
     override fun restore(ids: List<String>) = mapNotes(ids) { it.copy(deletedAt = null) }
 
+    override suspend fun note(id: String): Note? = noteById(id)
+
+    val purgeCalls = mutableListOf<List<Note>>()
+
+    override suspend fun purge(notes: List<Note>) {
+        purgeCalls.add(notes)
+        val targets = notes.associate { it.id to it.deletedAt }
+        noteState.update { current ->
+            current.filterNot { it.deletedAt != null && it.deletedAt == targets[it.id] }
+        }
+    }
+
     override suspend fun purgeTrash(now: Instant) {
         val limit = now.minus(Duration.ofDays(TRASH_DAYS))
         noteState.update { list -> list.filterNot { n -> n.deletedAt?.isBefore(limit) == true } }

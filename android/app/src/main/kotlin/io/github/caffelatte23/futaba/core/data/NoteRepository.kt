@@ -90,6 +90,12 @@ interface NoteRepository {
 
     fun restore(ids: List<String>)
 
+    /** Returns the current user's local note, or null on a cache miss. */
+    suspend fun note(id: String): Note?
+
+    /** Permanently deletes only notes still trashed at the supplied deletion time. */
+    suspend fun purge(notes: List<Note>)
+
     /** Permanently deletes notes trashed more than 30 days before [now]. */
     suspend fun purgeTrash(now: Instant)
 

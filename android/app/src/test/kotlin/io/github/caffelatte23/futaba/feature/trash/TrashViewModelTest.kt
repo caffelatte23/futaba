@@ -2,6 +2,7 @@ package io.github.caffelatte23.futaba.feature.trash
 
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
+import io.github.caffelatte23.futaba.core.data.NoteRepository
 import io.github.caffelatte23.futaba.core.model.Note
 import io.github.caffelatte23.futaba.testing.FakeNoteRepository
 import io.github.caffelatte23.futaba.testing.MainDispatcherRule
@@ -15,13 +16,26 @@ class TrashViewModelTest {
     @get:Rule val main = MainDispatcherRule()
 
     @Test
+    fun trashUsesRepositoryPurge() =
+        runTest {
+            val repo = FakeNoteRepository()
+            val id = repo.add("Delete")
+            repo.delete(listOf(id))
+            val targets = repo.notes.first()
+            TrashViewModel(repo, main.dispatcher).deleteForever(targets)
+            main.dispatcher.scheduler.advanceUntilIdle()
+            assertThat(repo.purgeCalls).containsExactly(targets)
+            assertThat(repo.notes.first()).isEmpty()
+        }
+
+    @Test
     fun trashRestoreRemovesFromTrash() =
         runTest {
             val repo = FakeNoteRepository()
             val active = repo.add("Active")
             val deleted = repo.add("Deleted")
             repo.delete(listOf(deleted))
-            val vm = TrashViewModel(repo, main.dispatcher) {}
+            val vm = TrashViewModel(repo, main.dispatcher)
 
             vm.notes.test {
                 val initial = awaitItem()
@@ -48,11 +62,14 @@ class TrashViewModelTest {
             repo.delete(listOf(restored, deleted))
             val pending = CompletableDeferred<Unit>()
             val calls = mutableListOf<List<Note>>()
-            val vm =
-                TrashViewModel(repo, main.dispatcher) {
-                    calls.add(it)
-                    pending.await()
+            val blockingRepo =
+                object : NoteRepository by repo {
+                    override suspend fun purge(notes: List<Note>) {
+                        calls.add(notes)
+                        pending.await()
+                    }
                 }
+            val vm = TrashViewModel(blockingRepo, main.dispatcher)
 
             vm.notes.test {
                 val initial = awaitItem()

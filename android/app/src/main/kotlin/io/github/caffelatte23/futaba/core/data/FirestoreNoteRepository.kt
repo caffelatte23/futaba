@@ -50,6 +50,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "NoteRepository"
+private const val TRANSACTION_BATCH_SIZE = 100
 private const val BATCH_LIMIT = 500
 private const val MAX_NEW_LABELS_PER_WRITE = 100 // 1 note + 100 labels stays far below BATCH_LIMIT
 private const val TRASH_DAYS = 30L
@@ -188,8 +189,7 @@ class FirestoreNoteRepository
 
         private fun userDoc(uid: String) = db.collection("users").document(uid)
 
-        @Suppress("RedundantSuspendModifier") // await() is a suspend call.
-        internal suspend fun cachedNote(id: String): Note? {
+        override suspend fun note(id: String): Note? {
             val uid = auth.uid.value ?: return null
             return try {
                 val snapshot =
@@ -499,6 +499,38 @@ class FirestoreNoteRepository
                         updateOp(user.collection("notes").document(id), values)
                     },
                 )
+            }
+        }
+
+        override suspend fun purge(notes: List<Note>) {
+            val uid = checkNotNull(auth.uid.value)
+            val collection = userDoc(uid).collection("notes")
+            val cached =
+                collection
+                    .get(Source.CACHE)
+                    .await()
+                    .documents
+                    .associateBy { it.id }
+            // A pending local restore can be newer than the server's copy.
+            val candidates =
+                notes.filter { note ->
+                    note.deletedAt != null && cached[note.id]?.getTimestamp("deletedAt")?.toInstant() == note.deletedAt
+                }
+            for (batch in candidates.chunked(TRANSACTION_BATCH_SIZE)) {
+                check(auth.uid.value == uid)
+                db
+                    .runTransaction { transaction ->
+                        val refs =
+                            batch.mapNotNull { note ->
+                                val ref = collection.document(note.id)
+                                ref.takeIf {
+                                    transaction.get(it).getTimestamp("deletedAt")?.toInstant() ==
+                                        note.deletedAt
+                                }
+                            }
+                        check(auth.uid.value == uid)
+                        refs.forEach { transaction.delete(it) }
+                    }.await()
             }
         }
 
