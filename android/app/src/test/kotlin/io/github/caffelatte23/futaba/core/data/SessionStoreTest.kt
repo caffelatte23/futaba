@@ -6,7 +6,7 @@ import org.junit.Test
 import java.lang.reflect.Proxy
 
 /** Just enough of SharedPreferences for string get/put/remove; unit tests have no Android framework. */
-private fun fakePrefs(
+internal fun fakePrefs(
     values: MutableMap<String, String> = mutableMapOf(),
     afterApply: () -> Unit = {},
 ): SharedPreferences {
