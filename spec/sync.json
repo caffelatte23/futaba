@@ -1,0 +1,1008 @@
+[
+  {
+    "name": "ピン留めは本文とリンクを残す",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": "https://example.org",
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.patch",
+        "id": "n",
+        "set": {
+          "pinned": true
+        },
+        "addLabels": [],
+        "removeLabels": []
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": true,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": "https://example.org",
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    }
+  },
+  {
+    "name": "時計が遅くても後の本文が勝つ",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.patch",
+        "id": "n",
+        "set": {
+          "text": "先",
+          "updatedAt": 1700000000050,
+          "pinned": true
+        },
+        "addLabels": [],
+        "removeLabels": []
+      },
+      {
+        "seq": 2,
+        "type": "note.patch",
+        "id": "n",
+        "set": {
+          "text": "後",
+          "updatedAt": 1700000000001
+        },
+        "addLabels": [],
+        "removeLabels": []
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "後",
+          "pinned": true,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000001,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    }
+  },
+  {
+    "name": "ラベルごとに最後の操作が勝つ",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "a"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        },
+        {
+          "id": "b",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.patch",
+        "id": "n",
+        "set": {},
+        "addLabels": [
+          "b"
+        ],
+        "removeLabels": [
+          "a"
+        ]
+      },
+      {
+        "seq": 2,
+        "type": "note.patch",
+        "id": "n",
+        "set": {},
+        "addLabels": [
+          "a"
+        ],
+        "removeLabels": [
+          "b"
+        ]
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "a"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        },
+        {
+          "id": "b",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "別の端末のラベルも残す",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "a"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        },
+        {
+          "id": "b",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.patch",
+        "id": "n",
+        "set": {},
+        "addLabels": [
+          "b"
+        ],
+        "removeLabels": []
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "a",
+            "b"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        },
+        {
+          "id": "b",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "作成して編集してゴミ箱へ",
+    "initial": {
+      "notes": [],
+      "labels": []
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.create",
+        "id": "n",
+        "text": "初稿",
+        "pinned": false,
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000,
+        "deletedAt": null,
+        "labelIds": [],
+        "linkUrl": null,
+        "linkTitle": null
+      },
+      {
+        "seq": 2,
+        "type": "note.patch",
+        "id": "n",
+        "set": {
+          "text": "修正"
+        },
+        "addLabels": [],
+        "removeLabels": []
+      },
+      {
+        "seq": 3,
+        "type": "note.patch",
+        "id": "n",
+        "set": {
+          "deletedAt": 1700000000100
+        },
+        "addLabels": [],
+        "removeLabels": []
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "修正",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": 1700000000100,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    }
+  },
+  {
+    "name": "ラベル削除は全メモから外す",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "a"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        },
+        {
+          "id": "o",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "a",
+            "b"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        },
+        {
+          "id": "b",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "label.delete",
+        "id": "a"
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        },
+        {
+          "id": "o",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "b"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": true
+        },
+        {
+          "id": "b",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "削除済みラベルは付かない",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": true
+        }
+      ]
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.patch",
+        "id": "n",
+        "set": {},
+        "addLabels": [
+          "a"
+        ],
+        "removeLabels": []
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "復元して付け直す",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": true
+        }
+      ]
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "label.put",
+        "id": "a",
+        "name": "仕事",
+        "color": "blue",
+        "order": 1
+      },
+      {
+        "seq": 2,
+        "type": "note.patch",
+        "id": "n",
+        "set": {},
+        "addLabels": [
+          "a"
+        ],
+        "removeLabels": []
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "a"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "削除日時が違えば残す",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": 1700000000100,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.purge",
+        "id": "n",
+        "deletedAt": 1700000000099
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": 1700000000100,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    }
+  },
+  {
+    "name": "完全削除後は編集も再作成も無効",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": 1700000000100,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.purge",
+        "id": "n",
+        "deletedAt": 1700000000100
+      },
+      {
+        "seq": 2,
+        "type": "note.patch",
+        "id": "n",
+        "set": {
+          "deletedAt": null
+        },
+        "addLabels": [],
+        "removeLabels": []
+      },
+      {
+        "seq": 3,
+        "type": "note.create",
+        "id": "n",
+        "text": "初稿",
+        "pinned": false,
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000,
+        "deletedAt": null,
+        "labelIds": [],
+        "linkUrl": null,
+        "linkTitle": null
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": true
+        }
+      ],
+      "labels": []
+    }
+  },
+  {
+    "name": "復元後の完全削除は無効",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": 1700000000100,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.patch",
+        "id": "n",
+        "set": {
+          "deletedAt": null
+        },
+        "addLabels": [],
+        "removeLabels": []
+      },
+      {
+        "seq": 2,
+        "type": "note.purge",
+        "id": "n",
+        "deletedAt": 1700000000100
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    }
+  },
+  {
+    "name": "同じIDの作成は無効",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "a"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.create",
+        "id": "n",
+        "text": "別",
+        "pinned": false,
+        "createdAt": 1700000000000,
+        "updatedAt": 1700000000000,
+        "deletedAt": null,
+        "labelIds": [],
+        "linkUrl": null,
+        "linkTitle": null
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [
+            "a"
+          ],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "同名ラベルは別々に編集",
+    "initial": {
+      "notes": [],
+      "labels": []
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "label.put",
+        "id": "a",
+        "name": "仕事",
+        "color": "blue",
+        "order": 1
+      },
+      {
+        "seq": 2,
+        "type": "label.put",
+        "id": "b",
+        "name": "仕事",
+        "color": "blue",
+        "order": 1
+      },
+      {
+        "seq": 3,
+        "type": "label.patch",
+        "id": "b",
+        "set": {
+          "color": "red"
+        }
+      },
+      {
+        "seq": 4,
+        "type": "label.patch",
+        "id": "b",
+        "set": {
+          "order": 2
+        }
+      }
+    ],
+    "expected": {
+      "notes": [],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        },
+        {
+          "id": "b",
+          "deleted": false,
+          "name": "仕事",
+          "color": "red",
+          "order": 2
+        }
+      ]
+    }
+  },
+  {
+    "name": "リンクを明示的に消す",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": "https://example.org",
+          "linkTitle": "例"
+        }
+      ],
+      "labels": []
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.patch",
+        "id": "n",
+        "set": {
+          "linkUrl": null,
+          "linkTitle": null
+        },
+        "addLabels": [],
+        "removeLabels": []
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": []
+    }
+  },
+  {
+    "name": "復元前の付与は無効",
+    "initial": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": false,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": true
+        }
+      ]
+    },
+    "ops": [
+      {
+        "seq": 1,
+        "type": "note.patch",
+        "id": "n",
+        "set": {},
+        "addLabels": [
+          "a"
+        ],
+        "removeLabels": []
+      },
+      {
+        "seq": 2,
+        "type": "label.put",
+        "id": "a",
+        "name": "仕事",
+        "color": "blue",
+        "order": 1
+      },
+      {
+        "seq": 3,
+        "type": "note.patch",
+        "id": "n",
+        "set": {
+          "pinned": true
+        },
+        "addLabels": [],
+        "removeLabels": []
+      }
+    ],
+    "expected": {
+      "notes": [
+        {
+          "id": "n",
+          "purged": false,
+          "text": "初稿",
+          "pinned": true,
+          "createdAt": 1700000000000,
+          "updatedAt": 1700000000000,
+          "deletedAt": null,
+          "labelIds": [],
+          "linkUrl": null,
+          "linkTitle": null
+        }
+      ],
+      "labels": [
+        {
+          "id": "a",
+          "deleted": false,
+          "name": "仕事",
+          "color": "blue",
+          "order": 1
+        }
+      ]
+    }
+  }
+]
