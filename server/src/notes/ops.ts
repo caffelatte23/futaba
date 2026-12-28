@@ -62,7 +62,17 @@ const note = {
   linkUrl: nullableString,
   linkTitle: nullableString,
 };
-const label = { name: string, color: string, order: integer };
+export const LABEL_ORDER_MIN = -2_147_483_648;
+export const LABEL_ORDER_MAX = 2_147_483_647;
+const label = {
+  name: string,
+  color: string,
+  order: (value: unknown) =>
+    typeof value === 'number' &&
+    integer(value) &&
+    value >= LABEL_ORDER_MIN &&
+    value <= LABEL_ORDER_MAX,
+};
 
 function partial(checks: Checks) {
   return (value: unknown) =>

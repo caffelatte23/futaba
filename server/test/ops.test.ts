@@ -1,7 +1,14 @@
 import { expect, test } from 'vitest';
 
 import spec from '../../spec/sync.json';
-import { TEXT_LIMIT_BYTES, foldOps, parseOps, type Op } from '../src/notes/ops';
+import {
+  LABEL_ORDER_MAX,
+  LABEL_ORDER_MIN,
+  TEXT_LIMIT_BYTES,
+  foldOps,
+  parseOps,
+  type Op,
+} from '../src/notes/ops';
 
 const { cases, limits } = spec;
 
@@ -190,6 +197,30 @@ test('validatesCreateAndPatchFields', () => {
     { type: 'note.purge', seq: 1, id: 'n', deletedAt: null },
   ])
     expect(parseOps([bad]).rejected).toHaveLength(1);
+});
+
+test.each(['label.put', 'label.patch'])('%s accepts only Int32 order', (type) => {
+  const input = [-2147483649, -2147483648, 0.5, 2147483647, 2147483648].map(
+    (order, index) => ({
+      seq: index + 1,
+      id: 'l',
+      type,
+      ...(type === 'label.put'
+        ? { name: 'L', color: 'red', order }
+        : { set: { order } }),
+    }),
+  );
+  expect(parseOps(input)).toEqual({
+    ops: [input[1], input[3]],
+    rejected: [1, 3, 5].map((seq) => ({ seq, code: 'invalid' })),
+  });
+});
+
+test('sharedLabelOrderLimits', () => {
+  expect(limits.labelOrderMin).toBe(-2147483648);
+  expect(limits.labelOrderMax).toBe(2147483647);
+  expect(LABEL_ORDER_MIN).toBe(limits.labelOrderMin);
+  expect(LABEL_ORDER_MAX).toBe(limits.labelOrderMax);
 });
 
 test('sharedTextLimit', () => {
