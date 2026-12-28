@@ -16,6 +16,11 @@ export async function applyOps(
   ops: Op[],
   _now: number,
 ): Promise<{ ackSeq: number }> {
+  const { ackSeq } = await push(db, uid, deviceId, ops);
+  return { ackSeq };
+}
+
+async function push(db: D1Database, uid: string, deviceId: string, ops: Op[]) {
   for (let attempt = 0; attempt <= 3; attempt++) {
     const current = await db
       .prepare(`SELECT rev, ${deviceSeq} AS seq FROM users WHERE uid=?`)
@@ -24,7 +29,7 @@ export async function applyOps(
     if (!current) throw new Error('Missing user');
     const { seq, rev } = current;
     const pending = ops.filter((op) => op.seq > seq);
-    if (!pending.length) return { ackSeq: seq };
+    if (!pending.length) return { ackSeq: seq, rev };
     const ackSeq = pending.at(-1)!.seq;
     const { labels, notes } = foldOps(pending);
 
@@ -213,7 +218,145 @@ export async function applyOps(
         .bind(uid, deviceId, ackSeq, uid, deviceId, seq),
     );
     const results = await db.batch(batch);
-    if (results.at(-1)!.meta.changes) return { ackSeq };
+    if (results.at(-1)!.meta.changes) return { ackSeq, rev };
   }
   throw new PushConflict();
+}
+
+export type SyncRequest = {
+  deviceId: string;
+  epoch: string | null;
+  since: number | null;
+  ops: Op[];
+};
+type Note = Omit<Extract<Op, { type: 'note.create' }>, 'seq' | 'type'>;
+type Label = Omit<Extract<Op, { type: 'label.put' }>, 'seq' | 'type'>;
+export type SyncResponse = {
+  ackSeq: number;
+  rejected: { seq: number; code: 'invalid' | 'too_large' }[];
+  epoch: string;
+  rev: number;
+  more: boolean;
+  notes: ({ id: string; purged: true } | (Note & { purged: false }))[];
+  labels: ({ id: string; deleted: true } | (Label & { deleted: false }))[];
+};
+
+type PageRow = {
+  epoch: string;
+  rev: number;
+  head: number;
+  id: string | null;
+  label: number;
+  deleted: number;
+  purged: number;
+  pinned: number;
+  labelIds: string;
+} & Omit<Note, 'id' | 'pinned' | 'labelIds'> &
+  Omit<Label, 'id'>;
+
+export async function readChanges(
+  db: D1Database,
+  uid: string,
+  since: number | null,
+  epoch: string | null,
+): Promise<Pick<SyncResponse, 'epoch' | 'rev' | 'more' | 'notes' | 'labels'>> {
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const cutoff = now - 30 * 86_400_000;
+  const expired = `uid=(SELECT uid FROM users WHERE uid=? AND purged_on<>?)
+    AND purged=0 AND deleted_at<=?`;
+  const results = await db.batch<PageRow>([
+    db
+      .prepare(`DELETE FROM note_labels WHERE uid=? AND note_id IN
+      (SELECT id FROM notes WHERE ${expired})`)
+      .bind(uid, uid, today, cutoff),
+    db
+      .prepare(`UPDATE notes SET text='',link_url=NULL,link_title=NULL,purged=1,
+      rev=(SELECT rev+1 FROM users WHERE uid=?) WHERE ${expired}`)
+      .bind(uid, uid, today, cutoff),
+    // changes() counts expired notes, so an empty daily sweep consumes no revision.
+    db
+      .prepare(`UPDATE users SET purged_on=?,rev=rev+(changes()>0)
+      WHERE uid=? AND purged_on<>?`)
+      .bind(today, uid, today),
+    db
+      .prepare(`WITH cursor AS (
+      SELECT uid,epoch,rev AS head,
+        CASE WHEN ?1 IS NULL THEN rev WHEN epoch=?2 AND ?1<=rev THEN ?1 ELSE 0 END AS start
+      FROM users WHERE uid=?3
+    ), page AS (
+      SELECT *,coalesce((
+        SELECT rev FROM notes WHERE uid=?3 AND rev>cursor.start
+        UNION ALL SELECT rev FROM labels WHERE uid=?3 AND rev>cursor.start
+        ORDER BY rev LIMIT 1 OFFSET 499
+      ),head) AS rev FROM cursor
+    ), items AS (
+      SELECT n.id,0 AS label FROM page p JOIN notes n ON n.uid=p.uid AND n.rev>p.start AND n.rev<=p.rev
+      UNION ALL
+      SELECT l.id,1 FROM page p JOIN labels l ON l.uid=p.uid AND l.rev>p.start AND l.rev<=p.rev
+    )
+    SELECT p.epoch,p.head,p.rev,i.id,i.label,l.deleted,l.name,l.color,l.sort AS "order",
+      n.purged,n.text,n.pinned,n.created_at createdAt,n.updated_at updatedAt,
+      n.deleted_at deletedAt,n.link_url linkUrl,n.link_title linkTitle,
+      (SELECT json_group_array(label_id ORDER BY label_id) FROM note_labels
+        WHERE uid=p.uid AND note_id=n.id) labelIds
+    FROM page p LEFT JOIN items i ON 1
+    LEFT JOIN notes n ON i.label=0 AND n.uid=p.uid AND n.id=i.id
+    LEFT JOIN labels l ON i.label=1 AND l.uid=p.uid AND l.id=i.id`)
+      .bind(since, epoch, uid),
+  ]);
+  const rows = results.at(-1)!.results;
+  const page = rows[0];
+  if (!page) throw new Error('Missing user');
+  const notes: SyncResponse['notes'] = [];
+  const labels: SyncResponse['labels'] = [];
+  for (const row of rows) {
+    const { id } = row;
+    if (id === null) continue;
+    if (row.label) {
+      const { name, color, order } = row;
+      labels.push(
+        row.deleted
+          ? { id, deleted: true }
+          : { id, deleted: false, name, color, order },
+      );
+    } else if (row.purged) {
+      notes.push({ id, purged: true });
+    } else {
+      const { text, createdAt, updatedAt, deletedAt, linkUrl, linkTitle } = row;
+      notes.push({
+        id,
+        purged: false,
+        text,
+        pinned: Boolean(row.pinned),
+        createdAt,
+        updatedAt,
+        deletedAt,
+        linkUrl,
+        linkTitle,
+        labelIds: JSON.parse(row.labelIds),
+      });
+    }
+  }
+  return {
+    epoch: page.epoch,
+    rev: page.rev,
+    more: page.rev < page.head,
+    notes,
+    labels,
+  };
+}
+
+export async function sync(
+  db: D1Database,
+  uid: string,
+  request: SyncRequest,
+  rejected: SyncResponse['rejected'],
+): Promise<SyncResponse> {
+  const { deviceId, ops, since, epoch } = request;
+  const { ackSeq, rev } = await push(db, uid, deviceId, ops);
+  // A push or daily sweep can advance a rolled-back database past the client's cursor.
+  const start = since !== null && since > rev ? 0 : since;
+  const changes = await readChanges(db, uid, start, epoch);
+  return { ackSeq, rejected, ...changes };
 }

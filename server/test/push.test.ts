@@ -83,6 +83,8 @@ async function state() {
 }
 for (const { name, initial, ops, expected } of spec.cases) {
   test(name, async () => {
+    // Keep the historical fixture timestamps out of the daily trash sweep.
+    await db.exec("UPDATE users SET purged_on=date('now') WHERE uid='u'");
     for (const l of initial.labels)
       await db
         .prepare("INSERT INTO labels VALUES ('u',?,?,?,?,?,0)")

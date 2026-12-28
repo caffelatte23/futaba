@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, type JWTVerifyGetKey } from 'jose';
 
 import { parseOps } from './notes/ops.ts';
-import { applyOps, PushConflict } from './notes/store.ts';
+import { PushConflict, sync } from './notes/store.ts';
 import {
   InvalidTokenError,
   UpstreamUnavailableError,
@@ -62,7 +62,13 @@ export async function handleRequest(
       !body ||
       typeof body !== 'object' ||
       Array.isArray(body) ||
-      body.since !== null ||
+      (body.since !== null &&
+        (typeof body.since !== 'number' ||
+          !Number.isSafeInteger(body.since) ||
+          body.since < 0)) ||
+      (body.epoch !== null &&
+        typeof body.epoch !== 'string' &&
+        !(body.since === null && body.epoch === undefined)) ||
       typeof body.deviceId !== 'string' ||
       !body.deviceId.trim() ||
       !Array.isArray(body.ops)
@@ -71,20 +77,18 @@ export async function handleRequest(
     const { ops, rejected } = parseOps(body.ops);
     const { uid } = session;
     try {
-      const { ackSeq } = await applyOps(env.DB, uid, body.deviceId, ops, now);
-      const user = await env.DB.prepare(
-        'SELECT epoch,rev FROM users WHERE uid=?',
-      )
-        .bind(uid)
-        .first();
-      return Response.json({
-        ackSeq,
+      const result = await sync(
+        env.DB,
+        uid,
+        {
+          deviceId: body.deviceId,
+          since: body.since,
+          epoch: body.epoch ?? null,
+          ops,
+        },
         rejected,
-        ...user,
-        more: false,
-        notes: [],
-        labels: [],
-      });
+      );
+      return Response.json(result);
     } catch (error) {
       if (error instanceof PushConflict)
         return new Response(null, { status: 409 });
