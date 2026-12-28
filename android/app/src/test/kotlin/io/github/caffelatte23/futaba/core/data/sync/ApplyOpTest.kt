@@ -4,8 +4,6 @@ import com.google.common.truth.Truth.assertWithMessage
 import io.github.caffelatte23.futaba.core.model.Label
 import io.github.caffelatte23.futaba.core.model.Note
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -28,7 +26,7 @@ class ApplyOpTest {
             val name = case.getValue("name").jsonPrimitive.content
             val ops = case.getValue("ops").jsonArray.map { Json.decodeFromJsonElement(SyncOp.serializer(), it) }
             val actual = ops.fold(load(case.getValue("initial").jsonObject)) { s, op -> applyOp(s, op) }
-            assertWithMessage(name).that(dump(actual)).isEqualTo(dump(load(case.getValue("expected").jsonObject)))
+            assertWithMessage(name).that(actual).isEqualTo(load(case.getValue("expected").jsonObject))
         }
     }
 
@@ -76,14 +74,12 @@ class ApplyOpTest {
         )
     }
 
-    private fun dump(s: LocalSnapshot): JsonElement =
-        JsonArray(
-            (s.notes.keys + s.purgedNoteIds).sorted().map { s.notes[it]?.toString()?.let(::str) ?: str("purged $it") } +
-                (s.labels.keys + s.deletedLabelIds).sorted().map {
-                    s.labels[it]?.toString()?.let(::str)
-                        ?: str("deleted $it")
-                },
-        )
-
-    private fun str(value: String) = kotlinx.serialization.json.JsonPrimitive(value)
+    @Test
+    fun labelDeleteRemovesEveryOccurrence() {
+        val at = Instant.ofEpochMilli(1)
+        val note = Note("n", "t", listOf("a", "b", "a"), false, at, at, null)
+        val before = LocalSnapshot(mapOf("n" to note), mapOf("a" to Label("a", "x", "#fff", 0)))
+        val after = applyOp(before, SyncOp.LabelDelete(1, "a"))
+        assertWithMessage("labelIds").that(after.notes.getValue("n").labelIds).containsExactly("b")
+    }
 }

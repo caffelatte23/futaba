@@ -50,7 +50,16 @@ fun applyOp(
 
         is SyncOp.LabelDelete -> {
             snapshot.copy(
-                notes = snapshot.notes.mapValues { (_, note) -> note.copy(labelIds = note.labelIds - op.id) },
+                notes =
+                    snapshot.notes.mapValues { (_, note) ->
+                        note.copy(
+                            labelIds =
+                                note.labelIds.filterNot {
+                                    it ==
+                                        op.id
+                                },
+                        )
+                    },
                 labels = snapshot.labels - op.id,
                 deletedLabelIds = snapshot.deletedLabelIds + op.id,
             )

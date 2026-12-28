@@ -1,6 +1,7 @@
 package io.github.caffelatte23.futaba.core.data.sync
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -71,5 +72,41 @@ class SyncOpJsonTest {
             assertThat(Json.decodeFromString<SyncOp>(json)).isEqualTo(op)
             assertThat(Json.parseToJsonElement(Json.encodeToString(op))).isEqualTo(Json.parseToJsonElement(json))
         }
+    }
+
+    private fun patch(set: String) =
+        """{"type":"note.patch","seq":1,"id":"n","set":$set,"addLabels":[],"removeLabels":[]}"""
+
+    @Test
+    fun invalidPatchSetIsRejected() {
+        val bad =
+            listOf(
+                patch("""{"createdAt":1}"""),
+                patch("""{"text":null}"""),
+                patch("""{"text":1}"""),
+                patch("""{"pinned":"true"}"""),
+                patch("""{"updatedAt":null}"""),
+                patch("""{"updatedAt":1.5}"""),
+                patch("""{"deletedAt":"1"}"""),
+                patch("""{"deletedAt":9007199254740992}"""),
+                patch("""{"linkUrl":5}"""),
+                """{"type":"label.patch","seq":1,"id":"a","set":{"id":"b"}}""",
+                """{"type":"label.patch","seq":1,"id":"a","set":{"name":null}}""",
+                """{"type":"label.patch","seq":1,"id":"a","set":{"order":1.5}}""",
+                """{"type":"label.patch","seq":1,"id":"a","set":{"order":2147483648}}""",
+                """{"type":"label.put","seq":1,"id":"a","name":"x","color":"#fff","order":2147483648}""",
+            )
+        for (json in bad) {
+            assertWithMessage(json)
+                .that(runCatching { Json.decodeFromString<SyncOp>(json) }.exceptionOrNull())
+                .isInstanceOf(IllegalArgumentException::class.java)
+        }
+    }
+
+    @Test
+    fun validPatchSetKeepsExplicitNulls() {
+        val json = patch("""{"deletedAt":null,"linkUrl":null,"linkTitle":"t","updatedAt":9007199254740991}""")
+        assertThat(Json.parseToJsonElement(Json.encodeToString(Json.decodeFromString<SyncOp>(json))))
+            .isEqualTo(Json.parseToJsonElement(json))
     }
 }
