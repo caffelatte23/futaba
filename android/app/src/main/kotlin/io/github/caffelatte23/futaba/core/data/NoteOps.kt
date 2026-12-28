@@ -2,8 +2,10 @@ package io.github.caffelatte23.futaba.core.data
 
 import io.github.caffelatte23.futaba.core.data.sync.LocalSnapshot
 import io.github.caffelatte23.futaba.core.data.sync.SyncOp
+import io.github.caffelatte23.futaba.core.data.sync.TEXT_LIMIT_BYTES
 import io.github.caffelatte23.futaba.core.domain.LinkChange
 import io.github.caffelatte23.futaba.core.domain.distinctLabelNames
+import io.github.caffelatte23.futaba.core.domain.firstUrl
 import io.github.caffelatte23.futaba.core.domain.linkChange
 import io.github.caffelatte23.futaba.core.domain.parseHashtags
 import io.github.caffelatte23.futaba.core.domain.resolveLabels
@@ -17,6 +19,32 @@ import kotlinx.serialization.json.buildJsonObject
 internal const val UNASSIGNED_SEQ = 0L
 
 private const val MAX_NEW_LABELS_PER_WRITE = 100
+
+/** The server rejects longer text, and a rejected create can never be repaired, so it is refused up front. */
+internal fun requireWithinTextLimit(text: String) {
+    if (text.toByteArray(Charsets.UTF_8).size > TEXT_LIMIT_BYTES) throw NoteTooLargeException()
+}
+
+/** The stored link of a live note whose first URL is still [url]; only the field that differs is sent. */
+internal fun planLinkTitle(
+    snapshot: LocalSnapshot,
+    id: String,
+    url: String,
+    title: String,
+): List<SyncOp> {
+    val note = snapshot.notes[id]?.takeIf { it.deletedAt == null && firstUrl(it.text) == url }
+    val changed = note != null && (note.linkUrl != url || note.linkTitle != title)
+    return if (note == null || !changed) {
+        emptyList()
+    } else {
+        listOf(
+            notePatch(id) {
+                if (note.linkUrl != url) put("linkUrl", JsonPrimitive(url))
+                if (note.linkTitle != title) put("linkTitle", JsonPrimitive(title))
+            },
+        )
+    }
+}
 
 internal fun notePatch(
     id: String,

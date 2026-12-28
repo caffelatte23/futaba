@@ -2,20 +2,19 @@ package io.github.caffelatte23.futaba.core.data
 
 import android.content.Context
 import androidx.room.Room
-import androidx.room.withTransaction
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import io.github.caffelatte23.futaba.core.data.local.FutabaDatabase
-import io.github.caffelatte23.futaba.core.data.local.NoteEntity
-import io.github.caffelatte23.futaba.core.data.local.OutboxEntity
 import io.github.caffelatte23.futaba.core.data.local.deviceId
 import io.github.caffelatte23.futaba.core.data.local.pendingOps
 import io.github.caffelatte23.futaba.core.data.sync.SyncOp
 import io.github.caffelatte23.futaba.core.domain.filterNotes
 import io.github.caffelatte23.futaba.core.link.LinkTitleScheduler
 import io.github.caffelatte23.futaba.core.model.NoteFilter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -25,14 +24,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val TIMEOUT_MS = 15_000L
@@ -137,10 +139,18 @@ class RoomNoteRepositoryTest {
     @Test
     fun linkTitleIsScheduledStoredAndClearedWithTheUrl() {
         val id = repo.add("memo https://example.com/a")
-        repo.notes.await { it.size == 1 }
+        settle()
         assertThat(links.toList()).containsExactly(id to "https://example.com/a")
+        val sent = outbox().size
 
         runBlocking { repo.setLinkTitle(UID, id, "https://example.com/other", "ignored") }
+        assertThat(
+            repo.notes
+                .await { it.size == 1 }
+                .single()
+                .linkTitle,
+        ).isNull()
+        assertThat(outbox()).hasSize(sent)
         runBlocking { repo.setLinkTitle(UID, id, "https://example.com/a", "Title A") }
         val titled = repo.notes.await { it.single().linkTitle != null }.single()
         assertThat(titled.linkUrl).isEqualTo("https://example.com/a")
@@ -264,22 +274,18 @@ class RoomNoteRepositoryTest {
 
     @Test
     fun writeAndOutboxRowAreOneTransaction() {
-        val id = repo.add("hello")
-        repo.notes.await { it.size == 1 }
-        // Fail the transaction after both writes happened: neither may remain.
-        val failure =
-            runCatching {
-                runBlocking {
-                    db.withTransaction {
-                        db.dao().upsertNotes(listOf(entity("x")))
-                        db.dao().addToOutbox(listOf(OutboxEntity(uid = UID, noteId = "x", payload = "{}")))
-                        error("boom")
-                    }
-                }
-            }
-        assertThat(failure.isFailure).isTrue()
-        assertThat(repo.notes.await { true }.map { it.id }).containsExactly(id)
-        assertThat(outbox()).hasSize(1)
+        // The real repository path fails at the outbox insert: rows and new labels must roll back with it.
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'boom'); END",
+        )
+
+        repo.add("hello #New")
+        settle()
+
+        assertThat(repo.notes.await { true }).isEmpty()
+        assertThat(repo.labels.await { true }).isEmpty()
+        assertThat(outbox()).isEmpty()
+        assertThat(writes.get()).isEqualTo(0)
     }
 
     @Test
@@ -396,7 +402,157 @@ class RoomNoteRepositoryTest {
         assertThat(patch.set["text"]).isEqualTo(JsonPrimitive("plain"))
     }
 
-    private fun entity(id: String) = NoteEntity(UID, id, "x", false, 1, 1, null, null, null, "[]")
+    @Test
+    fun textOverTheByteLimitIsRefusedBeforeAnythingIsWritten() {
+        val id = repo.add("ok")
+        settle()
+        val sent = outbox().size
+        val over = "あ".repeat(166_667) // fewer characters than the limit, but 500,001 bytes
+
+        assertThrows(NoteTooLargeException::class.java) { repo.add(over) }
+        assertThrows(NoteTooLargeException::class.java) { repo.updateText(id, over) }
+        settle()
+
+        assertThat(outbox()).hasSize(sent)
+        assertThat(
+            repo.notes
+                .await { true }
+                .single()
+                .text,
+        ).isEqualTo("ok")
+        val atLimit = "あ".repeat(166_666) + "aa"
+        repo.updateText(id, atLimit)
+        assertThat(repo.notes.await { it.single().text == atLimit }).hasSize(1)
+    }
+
+    @Test
+    fun aCancelledJobDoesNotStopTheQueue() {
+        val cancelling = CopyOnWriteArrayList<Boolean>()
+        val cancelRepo =
+            RoomNoteRepository(
+                db,
+                uid,
+                {},
+                scope,
+                LinkTitleScheduler { _, _, _ ->
+                    if (cancelling.isEmpty()) {
+                        cancelling +=
+                            true
+                        throw CancellationException("job")
+                    }
+                },
+            )
+        cancelRepo.add("first https://example.com/a")
+        val second = cancelRepo.add("second")
+
+        assertThat(cancelRepo.notes.await { n -> n.any { it.id == second } }.map { it.text }).contains("second")
+    }
+
+    @Test
+    @Suppress("InjectDispatcher") // test scope; nothing to inject
+    fun afterTheOwningScopeEndsCallsFailLoudlyAndNeverHang() {
+        val own = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val ended = RoomNoteRepository(db, uid, {}, own)
+        runBlocking {
+            own.cancel()
+            own.coroutineContext[Job]!!.children.forEach { it.join() }
+            withTimeout(TIMEOUT_MS) {
+                assertThat(
+                    runCatching { ended.createLabel("x") }.exceptionOrNull(),
+                ).isInstanceOf(IllegalStateException::class.java)
+            }
+        }
+        assertThrows(IllegalStateException::class.java) { ended.add("x") }
+    }
+
+    @Test
+    fun undoOfAnotherAccountOrAfterSignOutIsRefused() {
+        repo.add("n #L")
+        val label = repo.labels.await { it.size == 1 }.single()
+        val deleted = runBlocking { repo.deleteLabelForUndo(label.id) }
+
+        uid.value = "u2"
+        assertThat(runCatching { runBlocking { repo.restoreLabel(deleted) } }.isFailure).isTrue()
+        uid.value = null
+        assertThat(runCatching { runBlocking { repo.restoreLabel(deleted) } }.isFailure).isTrue()
+        uid.value = UID
+
+        assertThat(repo.labels.await { true }).isEmpty()
+        assertThat(
+            repo.notes
+                .await { it.isNotEmpty() }
+                .single()
+                .labelIds,
+        ).isEmpty()
+    }
+
+    @Test
+    fun createLabelCapturedBeforeAnAccountSwitchIsRefused() {
+        val gate = CountDownLatch(1)
+        val blocking = RoomNoteRepository(db, uid, {}, scope, LinkTitleScheduler { _, _, _ -> gate.await() })
+        blocking.add("x https://example.com/a") // holds the queue until the gate opens
+        val result =
+            runBlocking {
+                val pending = async { runCatching { blocking.createLabel("Late") } }
+                yield()
+                uid.value = "u2"
+                gate.countDown()
+                withTimeout(TIMEOUT_MS) { pending.await() }
+            }
+        uid.value = UID
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(repo.labels.await { true }).isEmpty()
+        assertThat(outbox().filterIsInstance<SyncOp.LabelPut>()).isEmpty()
+    }
+
+    @Test
+    fun restoreThenPurgeKeepsRestoredNote() {
+        val now = Instant.now()
+        val id = repo.add("restored")
+        repo.notes.await { it.size == 1 }
+        setDeletedAt(id, now.minus(Duration.ofDays(31)))
+
+        repo.restore(listOf(id))
+        runBlocking { repo.purgeTrash(now) }
+
+        assertThat(
+            repo.notes
+                .await { true }
+                .single()
+                .deletedAt,
+        ).isNull()
+        val ops = outbox()
+        assertThat(ops.filterIsInstance<SyncOp.NotePurge>()).isEmpty()
+        assertThat((ops.last() as SyncOp.NotePatch).set["deletedAt"]).isEqualTo(JsonNull)
+    }
+
+    @Test
+    fun seqAndDeviceIdSurviveReopeningTheDatabaseFile() {
+        val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "reopen-test.db"
+        context.deleteDatabase(name)
+        val first = Room.databaseBuilder(context, FutabaDatabase::class.java, name).build()
+        val firstRepo = RoomNoteRepository(first, uid, {}, scope)
+        firstRepo.add("one")
+        runBlocking { withTimeout(TIMEOUT_MS) { firstRepo.linkTarget(UID, "none") } }
+        val seq = runBlocking { first.pendingOps(UID).single().seq }
+        val device = runBlocking { first.deviceId(UID) }
+        runBlocking { first.dao().deleteOutboxUpTo(UID, seq) }
+        first.close()
+
+        val second = Room.databaseBuilder(context, FutabaDatabase::class.java, name).build()
+        try {
+            val secondRepo = RoomNoteRepository(second, uid, {}, scope)
+            secondRepo.add("two")
+            runBlocking { withTimeout(TIMEOUT_MS) { secondRepo.linkTarget(UID, "none") } }
+            assertThat(runBlocking { second.pendingOps(UID).single().seq }).isGreaterThan(seq)
+            assertThat(runBlocking { second.deviceId(UID) }).isEqualTo(device)
+        } finally {
+            second.close()
+            context.deleteDatabase(name)
+        }
+    }
 
     private fun setDeletedAt(
         id: String,

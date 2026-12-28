@@ -25,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -69,10 +71,24 @@ class RoomNoteRepository
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         private val linkTitles: LinkTitleScheduler = LinkTitleScheduler { _, _, _ -> },
     ) : NoteRepository {
-        private val queue = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+        private class Job(
+            val run: suspend () -> Unit,
+            val fail: (Throwable) -> Unit,
+        )
+
+        private val queue = Channel<Job>(Channel.UNLIMITED)
 
         init {
-            scope.launch { for (job in queue) job() }
+            scope.launch {
+                try {
+                    for (job in queue) job.run()
+                } finally {
+                    // The owning scope ended: refuse new work and fail what was never run, so nobody waits forever.
+                    queue.close()
+                    val closed = IllegalStateException("repository closed")
+                    generateSequence { queue.tryReceive().getOrNull() }.forEach { it.fail(closed) }
+                }
+            }
         }
 
         // Mapping rows never runs on the collector's (UI) thread.
@@ -121,17 +137,21 @@ class RoomNoteRepository
                 result.completeExceptionally(IllegalStateException("$op failed: not signed in"))
                 return result
             }
-            queue.trySend {
+            val run: suspend () -> Unit = {
                 try {
                     result.complete(block(uid))
                 } catch (e: CancellationException) {
-                    result.cancel(e)
-                    throw e
+                    // Only the owning scope ending stops the queue; a cancelled single job fails alone.
+                    result.completeExceptionally(IllegalStateException("$op cancelled", e))
+                    currentCoroutineContext().ensureActive()
                 } catch (e: Exception) {
                     Log.w(TAG, "$op failed", e)
                     result.completeExceptionally(e)
                 }
             }
+            check(
+                queue.trySend(Job(run) { result.completeExceptionally(it) }).isSuccess,
+            ) { "$op failed: repository closed" }
             return result
         }
 
@@ -192,6 +212,7 @@ class RoomNoteRepository
             extraLabelIds: List<String>,
             newLabelNames: List<String>,
         ): String {
+            requireWithinTextLimit(text)
             val id = newId()
             enqueue("add") { u ->
                 commit(u) { planAdd(it, id, text, extraLabelIds, newLabelNames, now(), ::newId) }
@@ -204,6 +225,7 @@ class RoomNoteRepository
             id: String,
             text: String,
         ) {
+            requireWithinTextLimit(text)
             enqueue("updateText") { u ->
                 var fetch: String? = null
                 commit(u, listOf(id)) { snapshot ->
@@ -228,19 +250,7 @@ class RoomNoteRepository
             if (this.uid.value != uid) return
             runCatching {
                 enqueue("setLinkTitle", uid) { u ->
-                    commit(u, listOf(id)) { s ->
-                        val note = s.notes[id]?.takeIf { it.deletedAt == null && firstUrl(it.text) == url }
-                        if (note == null || (note.linkUrl == url && note.linkTitle == title)) {
-                            emptyList()
-                        } else {
-                            listOf(
-                                notePatch(id) {
-                                    put("linkUrl", JsonPrimitive(url))
-                                    put("linkTitle", JsonPrimitive(title))
-                                },
-                            )
-                        }
-                    }
+                    commit(u, listOf(id)) { planLinkTitle(it, id, url, title) }
                 }.await()
             }.onFailure { if (it is CancellationException) throw it }
         }
@@ -336,6 +346,7 @@ class RoomNoteRepository
             reuseExisting: Boolean,
         ): String =
             enqueue("createLabel") { u ->
+                requireCurrent(u)
                 var id = ""
                 commit(u) { s ->
                     val existing = s.labels.values.firstOrNull { it.name.equals(name, ignoreCase = true) }
@@ -420,6 +431,7 @@ class RoomNoteRepository
 
         override suspend fun deleteLabelForUndo(id: String): DeletedLabel =
             enqueue("deleteLabelForUndo") { u ->
+                requireCurrent(u)
                 var deleted: DeletedLabel? = null
                 commit(u, null) { s ->
                     val label = checkNotNull(s.labels[id]) { "label no longer exists" }
@@ -439,6 +451,7 @@ class RoomNoteRepository
         override suspend fun restoreLabel(deleted: DeletedLabel) {
             val label = deleted.label
             enqueue("restoreLabel", deleted.uid ?: uid.value) { u ->
+                requireCurrent(u)
                 commit(u, deleted.noteIds) { s ->
                     listOf(putLabel(label.id, label.name, label.color, label.order)) +
                         deleted.noteIds.distinct().filter { it in s.notes }.map {
@@ -450,6 +463,9 @@ class RoomNoteRepository
                 }
             }.await()
         }
+
+        // An undo or a create captured under one account must not touch another one, or a signed-out state.
+        private fun requireCurrent(captured: String) = check(uid.value == captured) { "uid changed" }
 
         private fun putLabel(
             id: String,

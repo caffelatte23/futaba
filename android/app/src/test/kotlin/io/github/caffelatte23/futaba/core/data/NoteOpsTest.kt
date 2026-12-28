@@ -8,6 +8,7 @@ import io.github.caffelatte23.futaba.core.model.Note
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.time.Instant
 
@@ -91,6 +92,33 @@ class NoteOpsTest {
         val create = ops[1] as SyncOp.NoteCreate
         assertThat(create.labelIds).containsExactly("a", "new0")
         assertThat(create.createdAt).isEqualTo(NOW)
+    }
+
+    @Test
+    fun textAtTheUtf8ByteLimitIsAcceptedAndOneByteMoreIsRejected() {
+        val atLimit = "あ".repeat(166_666) + "aa" // 3-byte characters: 499,998 + 2 = 500,000 bytes
+        requireWithinTextLimit(atLimit)
+
+        val over = "あ".repeat(166_666) + "いa"
+        assertThrows(NoteTooLargeException::class.java) { requireWithinTextLimit(over) }
+        // Fewer characters than the limit but more bytes.
+        assertThrows(NoteTooLargeException::class.java) { requireWithinTextLimit("あ".repeat(166_667)) }
+    }
+
+    @Test
+    fun titleOnlyChangeSendsOnlyTheTitle() {
+        val old = note("https://e.com/a", emptyList(), linkUrl = "https://e.com/a", linkTitle = "Old")
+        val patch = planLinkTitle(snapshot(old), "n", "https://e.com/a", "New").single() as SyncOp.NotePatch
+
+        assertThat(patch.set.keys).containsExactly("linkTitle")
+    }
+
+    @Test
+    fun staleOrUnchangedLinkTitleSendsNothing() {
+        val old = note("https://e.com/a", emptyList(), linkUrl = "https://e.com/a", linkTitle = "T")
+
+        assertThat(planLinkTitle(snapshot(old), "n", "https://e.com/other", "X")).isEmpty()
+        assertThat(planLinkTitle(snapshot(old), "n", "https://e.com/a", "T")).isEmpty()
     }
 
     private companion object {
