@@ -15,7 +15,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -454,6 +453,7 @@ class RoomNoteRepositoryTest {
     fun anAlreadyCancelledScopeRejectsCallsInsteadOfQueueingThem() {
         val dead = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { it.cancel() }
         val repo = RoomNoteRepository(db, uid, {}, dead)
+        runBlocking { repo.consumer.join() }
 
         assertThrows(IllegalStateException::class.java) { repo.add("x") }
         runBlocking {
@@ -473,7 +473,7 @@ class RoomNoteRepositoryTest {
         runBlocking {
             withTimeout(TIMEOUT_MS) { ended.createLabel("warm") } // the consumer has provably started and run a job
             own.cancel()
-            own.coroutineContext[Job]!!.children.forEach { it.join() }
+            ended.consumer.join()
             withTimeout(TIMEOUT_MS) {
                 assertThat(
                     runCatching { ended.createLabel("x") }.exceptionOrNull(),

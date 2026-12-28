@@ -23,6 +23,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -71,7 +72,7 @@ class RoomNoteRepository
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         private val linkTitles: LinkTitleScheduler = LinkTitleScheduler { _, _, _ -> },
     ) : NoteRepository {
-        private class Job(
+        private class Request(
             val run: suspend () -> Unit,
             val fail: (Throwable) -> Unit,
         )
@@ -79,10 +80,13 @@ class RoomNoteRepository
         private val closed = IllegalStateException("repository closed")
 
         // A request that is dropped (consumer cancelled while receiving, queue cancelled) still completes.
-        private val queue = Channel<Job>(Channel.UNLIMITED) { it.fail(closed) }
+        private val queue = Channel<Request>(Channel.UNLIMITED) { it.fail(closed) }
+
+        // Internal so tests can wait for the consumer to finish after the scope is cancelled.
+        internal val consumer: Job
 
         init {
-            val consumer = scope.launch { for (job in queue) job.run() }
+            consumer = scope.launch { for (job in queue) job.run() }
             // Runs even when the scope was already cancelled and the body never started: refuse new work and
             // fail what was never run, so nobody waits forever.
             consumer.invokeOnCompletion {
@@ -150,7 +154,7 @@ class RoomNoteRepository
                 }
             }
             check(
-                queue.trySend(Job(run) { result.completeExceptionally(it) }).isSuccess,
+                queue.trySend(Request(run) { result.completeExceptionally(it) }).isSuccess,
             ) { "$op failed: repository closed" }
             return result
         }
