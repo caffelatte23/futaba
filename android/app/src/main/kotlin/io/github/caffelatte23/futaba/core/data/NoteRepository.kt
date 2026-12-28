@@ -10,6 +10,9 @@ const val DEFAULT_LABEL_COLOR = ""
 
 class DuplicateLabelNameException : IllegalArgumentException()
 
+/** The text is over the sync limit (500,000 bytes in UTF-8); nothing was written. Never truncated. */
+class NoteTooLargeException : IllegalArgumentException()
+
 /** A locally deleted label and the cached notes it was attached to, including notes in trash. */
 class DeletedLabel(
     val label: Label,
@@ -38,6 +41,7 @@ interface NoteRepository {
     /**
      * Parses `#labels` in [text] plus [newLabelNames] (reusing existing ones case-insensitively, creating the
      * rest) and also attaches [extraLabelIds] that still exist; returns the id.
+     * Throws [NoteTooLargeException] before anything is written when [text] is over the limit.
      */
     fun add(
         text: String,
@@ -45,7 +49,10 @@ interface NoteRepository {
         newLabelNames: List<String> = emptyList(),
     ): String
 
-    /** Replaces text; labels become the text's `#` labels plus the note's manually attached ones. */
+    /**
+     * Replaces text; labels become the text's `#` labels plus the note's manually attached ones.
+     * Throws [NoteTooLargeException] before anything is written when [text] is over the limit.
+     */
     fun updateText(
         id: String,
         text: String,

@@ -97,6 +97,11 @@ kotlin {
     }
 }
 
+// The exported schema is committed: migrations are written and tested against it.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 val specDir = rootProject.layout.projectDirectory.dir("../spec")
 tasks.withType<Test>().configureEach {
     inputs.dir(specDir).withPathSensitivity(PathSensitivity.RELATIVE)
@@ -179,6 +184,9 @@ dependencies {
     implementation(libs.glance.material3)
     // Override Glance's older WorkManager and Room for minified release startup (#51).
     implementation(libs.work.runtime.ktx)
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
 
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
