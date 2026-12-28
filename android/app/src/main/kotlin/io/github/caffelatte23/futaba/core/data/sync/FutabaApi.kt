@@ -12,9 +12,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
+import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -78,8 +83,14 @@ sealed class ApiException(
     val status: Int,
     val code: String?,
 ) : IOException("HTTP $status${code?.let { " $it" }.orEmpty()}") {
-    /** 401: the session is gone (sync) or the Google token was refused (sign in). */
+    /** 401 on an authenticated call: the stored session is gone. */
     class Unauthorized(
+        status: Int,
+        code: String?,
+    ) : ApiException(status, code)
+
+    /** 401 on sign-in: the Google ID token was refused. Permanent; an existing session stays valid. */
+    class InvalidToken(
         status: Int,
         code: String?,
     ) : ApiException(status, code)
@@ -136,7 +147,7 @@ class HttpFutabaApi(
     override suspend fun signIn(idToken: String): Session {
         val body = """{"idToken":${json.encodeToString(idToken)},"client":"android"}"""
         val reply = call("POST", "/v1/session", null, body)
-        return json.decodeFromString<SessionReply>(reply).let { Session(it.uid, it.email, it.token) }
+        return decode<SessionReply>(reply).let { Session(it.uid, it.email, it.token) }
     }
 
     override suspend fun signOut(token: String) {
@@ -146,7 +157,46 @@ class HttpFutabaApi(
     override suspend fun sync(
         token: String,
         request: SyncRequest,
-    ): SyncResponse = json.decodeFromString(call("POST", "/v1/sync", token, json.encodeToString(request)))
+    ): SyncResponse {
+        val reply = call("POST", "/v1/sync", token, json.encodeToString(request))
+        return decode<SyncResponse>(reply, ::requireLiveFields)
+    }
+
+    // Decoding errors quote the input (it may hold a token), so they are replaced by a message-only IOException.
+    @Suppress("SwallowedException", "TooGenericExceptionCaught")
+    private inline fun <reified T> decode(
+        text: String,
+        check: (JsonObject) -> Unit = {},
+    ): T =
+        try {
+            val element = json.parseToJsonElement(text).jsonObject
+            check(element)
+            json.decodeFromJsonElement<T>(element)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw IOException("Malformed response from server")
+        }
+
+    // Defaults exist for tombstones only; a live record that omits a field is a broken response, not an empty row.
+    private fun requireLiveFields(root: JsonObject) {
+        fun check(
+            list: String,
+            flag: String,
+            required: List<String>,
+        ) = root.getValue(list).jsonArray.forEach { item ->
+            val o = item.jsonObject
+            if (o
+                    .getValue(flag)
+                    .jsonPrimitive.boolean
+                    .not()
+            ) {
+                require(required.all { it in o }) { "incomplete" }
+            }
+        }
+        check("notes", "purged", NOTE_FIELDS)
+        check("labels", "deleted", LABEL_FIELDS)
+    }
 
     @Serializable
     private class SessionReply(
@@ -208,14 +258,9 @@ class HttpFutabaApi(
         if (status in 0..HTTP_OK_MAX) {
             return connection.inputStream.use { it.readBytes().decodeToString() }
         }
-        val text =
-            connection.errorStream
-                ?.use {
-                    it.reader().use { r ->
-                        CharArray(MAX_ERROR_BODY).let { buf -> String(buf, 0, r.read(buf).coerceAtLeast(0)) }
-                    }
-                }.orEmpty()
-        throw apiException(status, errorCode(text), connection.getHeaderField("Retry-After")?.toLongOrNull())
+        val text = connection.errorStream?.use { readCapped(it.reader()) }.orEmpty()
+        val retryAfter = connection.getHeaderField("Retry-After")?.toLongOrNull()
+        throw apiException(status, errorCode(text), retryAfter, token == null)
     }
 
     // Error bodies are JSON only sometimes (proxies answer with HTML), so anything else gives no code.
@@ -227,7 +272,7 @@ class HttpFutabaApi(
                 .jsonObject["error"]
                 ?.jsonPrimitive
                 ?.content
-                ?.take(MAX_CODE)
+                ?.takeIf { it in KNOWN_CODES }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -238,9 +283,10 @@ class HttpFutabaApi(
         status: Int,
         code: String?,
         retryAfter: Long?,
+        signIn: Boolean,
     ) = when {
         status == HTTP_UNAUTHORIZED -> {
-            ApiException.Unauthorized(status, code)
+            if (signIn) ApiException.InvalidToken(status, code) else ApiException.Unauthorized(status, code)
         }
 
         status == HTTP_FORBIDDEN -> {
@@ -257,4 +303,21 @@ class HttpFutabaApi(
     }
 }
 
-private const val MAX_CODE = 40
+// Only the server's own codes reach exception messages; anything else in a body could echo a credential.
+private val KNOWN_CODES = setOf("invalid_token", "not_allowed", "unavailable", "invalid_client")
+private val NOTE_FIELDS =
+    listOf("text", "pinned", "createdAt", "updatedAt", "deletedAt", "labelIds", "linkUrl", "linkTitle")
+private val LABEL_FIELDS = listOf("name", "color", "order")
+
+private fun readCapped(reader: Reader): String {
+    val out = StringBuilder()
+    val buf = CharArray(BUFFER_CHARS)
+    while (out.length < MAX_ERROR_BODY) {
+        val n = reader.read(buf)
+        if (n < 0) break
+        out.append(buf, 0, n)
+    }
+    return out.toString()
+}
+
+private const val BUFFER_CHARS = 1_024

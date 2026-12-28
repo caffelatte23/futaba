@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -111,6 +113,59 @@ class FutabaApiTest {
     }
 
     @Test
+    fun signInRejectionIsDistinctFromExpiredSession() {
+        serve("/v1/session", status = 401, body = """{"error":"invalid_token"}""")
+        val error = assertThrows(ApiException.InvalidToken::class.java) { runBlocking { api.signIn("x") } }
+        assertThat(error.code).isEqualTo("invalid_token")
+    }
+
+    @Test
+    fun echoedErrorBodyNeverReachesTheMessage() {
+        serve("/v1/sync", status = 400, body = """{"error":"secret-token"}""")
+        val error = assertThrows(ApiException::class.java) { runBlocking { api.sync("secret-token", request) } }
+        assertThat(error.code).isNull()
+        assertThat(error.message).doesNotContain("secret-token")
+    }
+
+    @Test
+    fun malformedSessionResponseIsASanitizedIOException() {
+        serve("/v1/session", body = """{"token":"secret-token","uid":5}""")
+        val error = assertThrows(java.io.IOException::class.java) { runBlocking { api.signIn("x") } }
+        assertThat(error.toString()).doesNotContain("secret-token")
+        assertThat(error.cause).isNull()
+    }
+
+    @Test
+    fun liveRecordMissingFieldsIsRejected() {
+        serve(
+            "/v1/sync",
+            body = """{"ackSeq":0,"rejected":[],"epoch":"e","rev":1,"more":false,
+                "notes":[{"id":"n","purged":false,"text":"x"}],"labels":[]}""",
+        )
+        assertThrows(java.io.IOException::class.java) { runBlocking { api.sync("tok", request) } }
+    }
+
+    @Test
+    fun serializesNullCursorsAndExplicitNullPatches() =
+        runBlocking {
+            var posted = ""
+            serve("/v1/sync", body = okSync) { posted = it.requestBody.readBytes().decodeToString() }
+            val patch =
+                SyncOp.NotePatch(
+                    seq = 3,
+                    id = "n",
+                    set = buildJsonObject { put("deletedAt", JsonNull) },
+                    addLabels = emptyList(),
+                    removeLabels = emptyList(),
+                )
+            api.sync("tok", SyncRequest("dev", null, null, listOf(patch)))
+            assertThat(posted).contains("\"epoch\":null")
+            assertThat(posted).contains("\"since\":null")
+            assertThat(posted).contains("\"deletedAt\":null")
+            assertThat(posted).contains("\"type\":\"note.patch\"")
+        }
+
+    @Test
     @Suppress("InjectDispatcher") // the blocking call must not run on the test thread
     fun cancellationClosesTheConnection() =
         runBlocking {
@@ -155,11 +210,12 @@ class FutabaApiTest {
                     """{"full":true,"ackSeq":3,"rejected":[{"seq":2,"code":"invalid"}],"epoch":"e","rev":7,"more":true,
                     "notes":[{"id":"n1","purged":true},{"id":"n2","purged":false,"text":"hi","pinned":false,
                     "createdAt":1,"updatedAt":2,"deletedAt":null,"labelIds":["l1"],"linkUrl":null,"linkTitle":null}],
-                    "labels":[{"id":"l1","deleted":true},
+                    "extra":1,"labels":[{"id":"l1","deleted":true},
                     {"id":"l2","deleted":false,"name":"x","color":"","order":0}]}""",
             )
             val r = api.sync("tok", request)
             assertThat(r.full).isTrue()
+            assertThat(r.more).isTrue()
             assertThat(r.rejected).containsExactly(SyncRejected(2, "invalid"))
             assertThat(r.notes.map { it.id to it.purged }).containsExactly("n1" to true, "n2" to false).inOrder()
             assertThat(r.notes[1].labelIds).containsExactly("l1")

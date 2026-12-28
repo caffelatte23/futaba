@@ -18,26 +18,30 @@ data class Session(
 class SessionStore(
     private val prefs: SharedPreferences,
 ) {
+    private val lock = Any()
     private val state = MutableStateFlow(read())
     val session: StateFlow<Session?> = state
 
-    fun save(session: Session) {
-        prefs.edit {
-            putString(UID, session.uid)
-            putString(EMAIL, session.email)
-            putString(TOKEN, session.token)
+    // One lock around the write and the publication, so preferences and the flow never end on different values.
+    fun save(session: Session) =
+        synchronized(lock) {
+            prefs.edit {
+                putString(UID, session.uid)
+                putString(EMAIL, session.email)
+                putString(TOKEN, session.token)
+            }
+            state.value = session
         }
-        state.value = session
-    }
 
-    fun clear() {
-        prefs.edit {
-            remove(UID)
-            remove(EMAIL)
-            remove(TOKEN)
+    fun clear() =
+        synchronized(lock) {
+            prefs.edit {
+                remove(UID)
+                remove(EMAIL)
+                remove(TOKEN)
+            }
+            state.value = null
         }
-        state.value = null
-    }
 
     private fun read(): Session? {
         val uid = prefs.getString(UID, null)
