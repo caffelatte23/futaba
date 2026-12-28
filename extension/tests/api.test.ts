@@ -139,7 +139,7 @@ it('replaces the cache across all pages of a full pull', async () => {
   Object.assign(data, {
     labels: [{ ...label, id: 'old' }],
     epoch: 'old',
-    since: 9,
+    since: 0,
   });
   const other = { ...label, id: 'b', order: 0 };
   request
@@ -219,7 +219,9 @@ it('keeps the old cache if the last page fails', async () => {
   const cache = { labels: [label], since: 7, epoch: 'old' };
   Object.assign(data, cache);
   request
-    .mockResolvedValueOnce(Response.json({ ...page, full: true, more: true }))
+    .mockResolvedValueOnce(
+      Response.json({ ...page, full: true, more: true, rev: 8 }),
+    )
     .mockRejectedValueOnce(new TypeError());
   await expect(refreshLabels()).rejects.toMatchObject({ kind: 'temporary' });
   expect(data).toMatchObject(cache);
@@ -234,4 +236,111 @@ it('refuses previously reserved or repeated numbers before sending', async () =>
     kind: 'permanent',
   });
   expect(request).not.toHaveBeenCalled();
+});
+
+const patch = (seq: number, text: string): Op => ({
+  seq,
+  type: 'note.patch',
+  id: 'n',
+  set: { text },
+  addLabels: [],
+  removeLabels: [],
+});
+
+it('splits by UTF-8 body size before reserving sequences', async () => {
+  const text = 'あ'.repeat(130_000);
+  request
+    .mockResolvedValueOnce(Response.json({ ...page, ackSeq: 2 }))
+    .mockResolvedValueOnce(Response.json({ ...page, ackSeq: 3 }));
+  await sendOps(() => [patch(1, text), patch(2, text), patch(3, text)]);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(body(0).ops).toHaveLength(2);
+  expect(body(1).ops[0].seq).toBe(3);
+  expect(data.nextSeq).toBe(4);
+});
+
+it('splits after 100 operations', async () => {
+  request
+    .mockResolvedValueOnce(Response.json({ ...page, ackSeq: 100 }))
+    .mockResolvedValueOnce(Response.json({ ...page, ackSeq: 101 }));
+  await sendOps(() => Array.from({ length: 101 }, (_, i) => put(i + 1)));
+  expect(body(0).ops).toHaveLength(100);
+  expect(body(1).ops).toEqual(build(101));
+});
+
+it.each(['あ'.repeat(166_667), '\n'.repeat(500_000)])(
+  'rejects oversized text or JSON before reservation %#',
+  async (text) => {
+    request.mockResolvedValueOnce(Response.json({ ...page, ackSeq: 2 }));
+    await expect(sendOps(() => [put(1), patch(2, text)])).rejects.toMatchObject(
+      { kind: 'permanent' },
+    );
+    expect(data.nextSeq).toBeUndefined();
+    expect(request).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps the session on a rejected Google token', async () => {
+  request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  await expect(signInWithIdToken('invalid')).rejects.toMatchObject({
+    kind: 'permanent',
+  });
+  expect(data.session).toEqual(session);
+});
+
+it('resets the label cache on user switch', async () => {
+  Object.assign(data, { labels: [label], since: 5, epoch: 'old' });
+  const other = { ...session, uid: 'other' };
+  request.mockResolvedValueOnce(Response.json(other));
+  await signInWithIdToken('google-test');
+  expect(data).toMatchObject({
+    session: other,
+    labels: [],
+    since: 0,
+    epoch: null,
+  });
+});
+
+it('stops on a stalled cursor', async () => {
+  data.since = 1;
+  request
+    .mockResolvedValueOnce(Response.json({ ...page, more: true }))
+    .mockResolvedValueOnce(Response.json(page));
+  await expect(refreshLabels()).rejects.toMatchObject({ kind: 'temporary' });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('orders ties by id', async () => {
+  const other = { ...label, id: 'b' };
+  data.labels = [other, label];
+  request.mockResolvedValueOnce(Response.json(page));
+  expect(await refreshLabels()).toEqual([label, other]);
+});
+
+it('aborts a hung fetch and lets the next send use a fresh seq', async () => {
+  const controller = new AbortController();
+  const timeout = vi
+    .spyOn(AbortSignal, 'timeout')
+    .mockReturnValueOnce(controller.signal);
+  request
+    .mockImplementationOnce(
+      (_, init) =>
+        new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    )
+    .mockResolvedValueOnce(Response.json({ ...page, ackSeq: 2 }));
+  const first = expect(sendOps(build)).rejects.toMatchObject({
+    kind: 'temporary',
+  });
+  const second = sendOps(build);
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+  expect(timeout).toHaveBeenCalledWith(15_000);
+  expect(data.nextSeq).toBe(2);
+  controller.abort(new DOMException('timeout', 'TimeoutError'));
+  await first;
+  await second;
+  expect(body(1).ops).toEqual(build(2));
 });

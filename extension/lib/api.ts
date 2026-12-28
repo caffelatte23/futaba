@@ -16,14 +16,17 @@ export class ApiError extends Error {
   }
 }
 
+const encoder = new TextEncoder();
+const bodyLimit = 1_000_000;
+
 async function post(path: string, payload: object, token?: string) {
   const base = import.meta.env.WXT_WORKER_URL;
   if (!base) throw new ApiError('permanent');
   const body = JSON.stringify(payload);
-  if (new TextEncoder().encode(body).length > 1_000_000)
-    throw new ApiError('permanent');
+  if (encoder.encode(body).length > bodyLimit) throw new ApiError('permanent');
   const response = await fetch(new URL(path, base).href, {
     method: 'POST',
+    signal: AbortSignal.timeout(15_000),
     headers: {
       'Content-Type': 'application/json',
       ...(token && { Authorization: `Bearer ${token}` }),
@@ -32,7 +35,7 @@ async function post(path: string, payload: object, token?: string) {
   }).catch(() => {
     throw new ApiError('temporary');
   });
-  if (response.status === 401) {
+  if (path === '/v1/sync' && response.status === 401) {
     await local.remove('session');
     throw new ApiError('signedOut');
   }
@@ -112,16 +115,31 @@ export function sendOps(build: (nextSeq: number) => Op[]): Promise<void> {
     if (ops[0]!.seq < nextSeq || !Number.isSafeInteger(last.seq + 1))
       throw new ApiError('permanent');
     const batches: Op[][] = [];
+    const envelope = {
+      deviceId: await deviceId(),
+      ops: [],
+      since: null,
+      epoch: null,
+    };
+    const overhead = encoder.encode(JSON.stringify(envelope)).length;
+    let bytes = overhead;
     for (const op of ops) {
+      const size = encoder.encode(JSON.stringify(op)).length;
+      if (overhead + size > bodyLimit) throw new ApiError('permanent');
       const batch = batches.at(-1);
       if (
         !batch ||
         batch.length === 100 ||
+        bytes + 1 + size > 900_000 ||
         op.type === 'label.delete' ||
         batch[0]!.type === 'label.delete'
-      )
+      ) {
         batches.push([op]);
-      else batch.push(op);
+        bytes = overhead + size;
+      } else {
+        batch.push(op);
+        bytes += 1 + size; // comma between ops
+      }
     }
     if (
       batches.some((batch) => parseOps(batch).rejected.length) ||
@@ -149,6 +167,7 @@ export function refreshLabels(): Promise<StoredLabel[]> {
     for (const label of cache.labels ?? []) labels.set(label.id, label);
     for (;;) {
       const page = await sync([], since, epoch);
+      if (page.more && !(page.rev > since)) throw new ApiError('temporary');
       if (page.full) labels.clear();
       for (const label of page.labels) {
         if (label.deleted) labels.delete(label.id);
@@ -161,7 +180,9 @@ export function refreshLabels(): Promise<StoredLabel[]> {
       epoch = page.epoch;
       if (!page.more) break;
     }
-    const sorted = [...labels.values()].sort((a, b) => a.order - b.order);
+    const sorted = [...labels.values()].sort(
+      (a, b) => a.order - b.order || a.id.localeCompare(b.id),
+    );
     await local.set({ labels: sorted, since, epoch });
     return sorted;
   });
