@@ -1,6 +1,8 @@
 {
   "limits": {
-    "textBytes": 500000
+    "textBytes": 500000,
+    "labelOrderMin": -2147483648,
+    "labelOrderMax": 2147483647
   },
   "cases": [
     {
