@@ -28,6 +28,19 @@ val keystoreProperties =
         null
     }
 
+// Per-developer server values. When missing the build still passes with empty strings, and
+// HttpFutabaApi fails with a clear message at call time.
+val localProperties =
+    Properties().apply {
+        rootProject
+            .file("local.properties")
+            .takeIf { it.isFile }
+            ?.inputStream()
+            ?.use(::load)
+    }
+
+fun localBuildConfig(name: String) = "\"${localProperties.getProperty(name).orEmpty().trim().replace("\"", "")}\""
+
 android {
     namespace = "io.github.caffelatte23.futaba"
     compileSdk = 37
@@ -39,6 +52,8 @@ android {
         versionCode = 4
         versionName = "1.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "BASE_URL", localBuildConfig("futaba.baseUrl"))
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", localBuildConfig("futaba.googleWebClientId"))
         if (!hasGoogleServices) resValue("string", "default_web_client_id", "")
     }
 
