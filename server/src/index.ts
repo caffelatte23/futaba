@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, type JWTVerifyGetKey } from 'jose';
 
 import { parseOps } from './notes/ops.ts';
-import { applyOps, PushConflict } from './notes/store.ts';
+import { PushConflict, sync } from './notes/store.ts';
 import {
   InvalidTokenError,
   UpstreamUnavailableError,
@@ -29,6 +29,7 @@ export async function handleRequest(
   env: Pick<Env, 'DB'> &
     Partial<Pick<Env, 'ALLOWED_EMAILS' | 'GOOGLE_CLIENT_IDS'>>,
   jwks: JWTVerifyGetKey,
+  now = Date.now(),
 ): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (pathname !== '/v1/session' && pathname !== '/v1/sync')
@@ -39,7 +40,6 @@ export async function handleRequest(
   }
   if (request.method !== 'POST') return new Response(null, { status: 405 });
 
-  const now = Date.now();
   const session =
     pathname === '/v1/sync' ? await readSession(env.DB, request, now) : null;
   if (pathname === '/v1/sync' && !session)
@@ -62,7 +62,13 @@ export async function handleRequest(
       !body ||
       typeof body !== 'object' ||
       Array.isArray(body) ||
-      body.since !== null ||
+      (body.since !== null &&
+        (typeof body.since !== 'number' ||
+          !Number.isSafeInteger(body.since) ||
+          body.since < 0)) ||
+      (body.epoch !== null &&
+        typeof body.epoch !== 'string' &&
+        !(body.since === null && body.epoch === undefined)) ||
       typeof body.deviceId !== 'string' ||
       !body.deviceId.trim() ||
       !Array.isArray(body.ops)
@@ -71,20 +77,19 @@ export async function handleRequest(
     const { ops, rejected } = parseOps(body.ops);
     const { uid } = session;
     try {
-      const { ackSeq } = await applyOps(env.DB, uid, body.deviceId, ops, now);
-      const user = await env.DB.prepare(
-        'SELECT epoch,rev FROM users WHERE uid=?',
-      )
-        .bind(uid)
-        .first();
-      return Response.json({
-        ackSeq,
+      const result = await sync(
+        env.DB,
+        uid,
+        {
+          deviceId: body.deviceId,
+          since: body.since,
+          epoch: body.epoch ?? null,
+          ops,
+        },
         rejected,
-        ...user,
-        more: false,
-        notes: [],
-        labels: [],
-      });
+        now,
+      );
+      return Response.json(result);
     } catch (error) {
       if (error instanceof PushConflict)
         return new Response(null, { status: 409 });
@@ -117,7 +122,7 @@ export async function handleRequest(
           .bind(email, sub)
           .first<string>('uid');
     if (!uid) return Response.json({ error: 'not_allowed' }, { status: 403 });
-    const token = await createSession(env.DB, uid, client, Date.now());
+    const token = await createSession(env.DB, uid, client, now);
     return Response.json({ token, uid, email });
   } catch (error) {
     if (error instanceof InvalidTokenError) {
