@@ -15,7 +15,14 @@ BODY=$(mktemp)
   echo "- 検査: lefthook pre-push の \`pnpm check\` 通過"
   echo "- 計画: 手元の docs/plans/（git 管理外）・Issue #$N の本文"
 } > "$BODY"
-gh pr view "$BR" -R $R >/dev/null 2>&1 || gh pr create -R $R --base main --head "$BR" --title "$TITLE" --body-file "$BODY"
+if gh pr view "$BR" -R $R >/dev/null 2>&1; then
+  # A stacked PR (made by gh stack submit) gets the same title and body; it must sit on main by now.
+  BASE=$(gh pr view "$BR" -R $R --json baseRefName --jq .baseRefName)
+  [ "$BASE" = main ] || { echo "base is $BASE, not main: merge the PRs below first and run gh stack sync" >&2; exit 1; }
+  gh pr edit "$BR" -R $R --title "$TITLE" --body-file "$BODY"
+else
+  gh pr create -R $R --base main --head "$BR" --title "$TITLE" --body-file "$BODY"
+fi
 CMT=$(mktemp)
 for f in "$@"; do echo "### $(basename "$f")"; echo; cat "$f"; echo; done > "$CMT"
 gh pr comment "$BR" -R $R --body-file "$CMT"
