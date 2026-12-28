@@ -5,11 +5,16 @@ import io.github.caffelatte23.futaba.core.data.sync.LocalSnapshot
 import io.github.caffelatte23.futaba.core.data.sync.SyncOp
 import io.github.caffelatte23.futaba.core.model.Label
 import io.github.caffelatte23.futaba.core.model.Note
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.File
 import java.time.Instant
 
 class NoteOpsTest {
@@ -120,6 +125,45 @@ class NoteOpsTest {
         assertThat(planLinkTitle(snapshot(old), "n", "https://e.com/other", "X")).isEmpty()
         assertThat(planLinkTitle(snapshot(old), "n", "https://e.com/a", "T")).isEmpty()
     }
+
+    @Test
+    fun newLabelOrdersStayWithinTheServerLimitsWithoutWrappingAround() {
+        val limits = specLimits()
+        val max = limits.getValue("labelOrderMax").jsonPrimitive.int
+        val min = limits.getValue("labelOrderMin").jsonPrimitive.int
+        val top = Label("top", "Top", DEFAULT_LABEL_COLOR, max)
+        val snapshot = LocalSnapshot(emptyMap(), mapOf("top" to top))
+        val ops = planAdd(snapshot, "id", "#One #Two", emptyList(), emptyList(), NOW, newId)
+
+        val orders = ops.filterIsInstance<SyncOp.LabelPut>().map { it.order }
+        assertThat(orders).hasSize(2)
+        assertThat(orders.all { it in min..max && it >= top.order }).isTrue()
+    }
+
+    @Test
+    fun labelPatchSendsOnlyFieldsThatDiffer() {
+        val s = LocalSnapshot(emptyMap(), mapOf("a" to Label("a", "Alpha", "red", 0)))
+        val set = { name: String, color: String ->
+            buildJsonObject {
+                put("name", JsonPrimitive(name))
+                put("color", JsonPrimitive(color))
+            }
+        }
+
+        assertThat(planLabelPatch(s, "a", set("Alpha", "red"))).isEmpty()
+        assertThat((planLabelPatch(s, "a", set("ALPHA", "red")).single() as SyncOp.LabelPatch).set)
+            .isEqualTo(buildJsonObject { put("name", JsonPrimitive("ALPHA")) })
+        assertThat((planLabelPatch(s, "a", set("Alpha", "blue")).single() as SyncOp.LabelPatch).set)
+            .isEqualTo(buildJsonObject { put("color", JsonPrimitive("blue")) })
+        assertThrows(IllegalStateException::class.java) { planLabelPatch(s, "zz", set("x", "y")) }
+    }
+
+    private fun specLimits() =
+        Json
+            .parseToJsonElement(File(System.getProperty("specDir"), "sync.json").readText())
+            .jsonObject
+            .getValue("limits")
+            .jsonObject
 
     private companion object {
         const val NOW = 1_000L
