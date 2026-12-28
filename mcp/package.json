@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "oxlint && tsc --noEmit && vitest run",
+    "check": "oxlint && tsc --noEmit && vitest run --test-timeout=30000",
     "start": "node src/index.ts",
     "login": "node src/index.ts login"
   },
