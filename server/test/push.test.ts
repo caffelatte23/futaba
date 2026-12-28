@@ -250,7 +250,7 @@ test('onlyAcceptedOpsAdvanceSeq', async () => {
   expect(await (await push([])).json()).toMatchObject({ ackSeq: 1, rev: 1 });
 });
 
-test('staleSnapshotRetriesThreeTimesWithoutAcknowledging', async () => {
+test('staleSnapshotStopsAfterThreeAttemptsWithoutAcknowledging', async () => {
   const batch = db.batch.bind(db);
   const change = db.prepare("UPDATE users SET rev=rev+1 WHERE uid='u'");
   const race = vi.spyOn(db, 'batch').mockImplementation(async (statements) => {
@@ -290,7 +290,7 @@ test('staleSnapshotRetriesThreeTimesWithoutAcknowledging', async () => {
     } finally {
       prepare.mockRestore();
     }
-    expect(race).toHaveBeenCalledTimes(4);
+    expect(race).toHaveBeenCalledTimes(3);
   } finally {
     race.mockRestore();
   }
@@ -298,5 +298,5 @@ test('staleSnapshotRetriesThreeTimesWithoutAcknowledging', async () => {
   expect(await state()).toEqual({ notes: [], labels: [] });
   expect(
     await db.prepare("SELECT rev FROM users WHERE uid='u'").first('rev'),
-  ).toBe(4);
+  ).toBe(3);
 });

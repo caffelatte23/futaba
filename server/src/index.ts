@@ -29,6 +29,7 @@ export async function handleRequest(
   env: Pick<Env, 'DB'> &
     Partial<Pick<Env, 'ALLOWED_EMAILS' | 'GOOGLE_CLIENT_IDS'>>,
   jwks: JWTVerifyGetKey,
+  now = Date.now(),
 ): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (pathname !== '/v1/session' && pathname !== '/v1/sync')
@@ -39,7 +40,6 @@ export async function handleRequest(
   }
   if (request.method !== 'POST') return new Response(null, { status: 405 });
 
-  const now = Date.now();
   const session =
     pathname === '/v1/sync' ? await readSession(env.DB, request, now) : null;
   if (pathname === '/v1/sync' && !session)
@@ -87,6 +87,7 @@ export async function handleRequest(
           ops,
         },
         rejected,
+        now,
       );
       return Response.json(result);
     } catch (error) {
@@ -121,7 +122,7 @@ export async function handleRequest(
           .bind(email, sub)
           .first<string>('uid');
     if (!uid) return Response.json({ error: 'not_allowed' }, { status: 403 });
-    const token = await createSession(env.DB, uid, client, Date.now());
+    const token = await createSession(env.DB, uid, client, now);
     return Response.json({ token, uid, email });
   } catch (error) {
     if (error instanceof InvalidTokenError) {

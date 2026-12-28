@@ -10,7 +10,6 @@ const day = 86_400_000;
 const now = Date.UTC(2026, 5, 1, 23);
 let token: string;
 beforeEach(async () => {
-  vi.spyOn(Date, 'now').mockReturnValue(now);
   await applyD1Migrations(db, env.MIGRATIONS);
   await db.exec(
     'DELETE FROM sessions; DELETE FROM devices; DELETE FROM note_labels; DELETE FROM notes; DELETE FROM labels; DELETE FROM users;',
@@ -43,23 +42,34 @@ async function sync(
   since: number | null,
   ops: unknown[] = [],
   epoch: string | null = 'e',
+  at = now,
 ) {
   const request = new Request('https://example.invalid/v1/sync', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + token },
     body: JSON.stringify({ deviceId: 'd', uid: 'v', since, epoch, ops }),
   });
-  const response = await handleRequest(request, { DB: db }, async () => {
-    throw new Error('unexpected login');
-  });
+  const response = await handleRequest(
+    request,
+    { DB: db },
+    async () => {
+      throw new Error('unexpected login');
+    },
+    at,
+  );
   expect(response.status).toBe(200);
   return response.json<{ rev: number; notes: unknown[]; labels: unknown[] }>();
 }
 
 test('returnsOnlyRowsAfterSince', async () => {
-  await sync(null, [put]);
+  const push = await sync(null, [put], 'old');
+  expect(push).not.toHaveProperty('full');
+  expect(push.notes).toEqual([]);
+  expect(push.labels).toEqual([]);
   await sync(null, [create]);
-  expect(await sync(1)).toMatchObject({ rev: 2, notes: [note], labels: [] });
+  const page = await sync(1);
+  expect(page).not.toHaveProperty('full');
+  expect(page).toMatchObject({ rev: 2, notes: [note], labels: [] });
   expect(await sync(2)).toMatchObject({
     rev: 2,
     notes: [],
@@ -70,6 +80,7 @@ test('returnsOnlyRowsAfterSince', async () => {
 
 test('ownPushIsIncludedInSameResponse', async () => {
   expect(await sync(0, [put, create], null)).toEqual({
+    full: true,
     ackSeq: 2,
     rejected: [],
     epoch: 'e',
@@ -102,6 +113,7 @@ test('pageNeverSplitsARev', async () => {
 test('staleEpochReturnsFullSync', async () => {
   await sync(null, [put, create]);
   expect(await sync(1, [], 'old')).toMatchObject({
+    full: true,
     epoch: 'e',
     notes: [note],
     labels: [label],
@@ -111,6 +123,7 @@ test('staleEpochReturnsFullSync', async () => {
 test('sinceAheadOfRevReturnsFullSync', async () => {
   await sync(null, [put, create]);
   expect(await sync(2)).toMatchObject({
+    full: true,
     rev: 1,
     notes: [note],
     labels: [label],
@@ -166,13 +179,11 @@ test('purgesTrashAfter30DaysOncePerUtcDay', async () => {
     .bind(now - 30 * day + 1)
     .run();
   expect(await sync(null)).toMatchObject({ rev: 2, notes: [] });
-  vi.mocked(Date.now).mockReturnValue(now + 2);
-  expect(await sync(1)).toMatchObject({
+  expect(await sync(1, [], 'e', now + 2)).toMatchObject({
     rev: 2,
     notes: [{ id: 'n', purged: true }],
   });
-  vi.mocked(Date.now).mockReturnValue(now + day / 24);
-  expect(await sync(2)).toMatchObject({
+  expect(await sync(2, [], 'e', now + day / 24)).toMatchObject({
     rev: 3,
     notes: [{ id: 'm', purged: true }],
   });
@@ -188,25 +199,86 @@ test('otherUsersRowsAreNeverRead', async () => {
   });
 });
 
-test('hundredOpsWithPurgeAndPullStayWithinFiftyQueries', async () => {
+test('restoredOldNoteSurvivesDailyPurge', async () => {
   await seedTrash();
+  await db.exec("UPDATE notes SET deleted_at=NULL WHERE uid='u'");
+  expect(await sync(0)).toMatchObject({
+    rev: 1,
+    notes: [{ text: 'old', deletedAt: null, purged: false, labelIds: ['a'] }],
+  });
+});
+
+test('restoreAfterRevisionReadSurvivesPurge', async () => {
+  await seedTrash();
+  const batch = db.batch.bind(db);
+  vi.spyOn(db, 'batch').mockImplementationOnce(async (statements) => {
+    await batch([
+      db.prepare("UPDATE notes SET deleted_at=NULL,rev=2 WHERE uid='u'"),
+      db.prepare("UPDATE users SET rev=2 WHERE uid='u'"),
+    ]);
+    return batch(statements);
+  });
+  expect(await sync(1)).toMatchObject({
+    rev: 2,
+    notes: [{ text: 'old', deletedAt: null, purged: false, labelIds: ['a'] }],
+  });
+});
+
+test('purgeCannotMaskACursorAheadOfTheServer', async () => {
+  await seedTrash();
+  expect(await sync(2)).toMatchObject({
+    full: true,
+    rev: 2,
+    notes: [{ id: 'n', purged: true }],
+  });
+});
+
+test('contendedHundredOpPushWithPurgeAndPullUsesAtMost45Statements', async () => {
+  await seedTrash();
+  const change = db.prepare("UPDATE users SET rev=rev+1 WHERE uid='u'");
+  const batch = db.batch.bind(db);
+  let conflicts = 2;
+  const batches = vi
+    .spyOn(db, 'batch')
+    .mockImplementation(async (statements) => {
+      if (conflicts-- > 0) await change.run();
+      return batch(statements);
+    });
+  const ops = [
+    put,
+    ...Array.from({ length: 96 }, (_, i) => ({
+      ...create,
+      id: String(i),
+      seq: i + 2,
+    })),
+    {
+      type: 'note.patch',
+      seq: 98,
+      id: '0',
+      set: { text: 'edit' },
+      addLabels: ['a'],
+      removeLabels: ['b'],
+    },
+    { ...create, seq: 99, id: 'm', deletedAt: 42 },
+    { type: 'note.purge', seq: 100, id: 'm', deletedAt: 42 },
+  ];
   const prepare = vi.spyOn(db, 'prepare');
-  const batch = vi.spyOn(db, 'batch');
-  const ops = Array.from({ length: 99 }, (_, i) => ({
-    ...create,
-    id: String(i),
-    seq: i + 2,
-  }));
-  const result = await sync(1, [put, ...ops]);
-  expect(result.notes).toHaveLength(100);
-  expect(result).toMatchObject({ ackSeq: 100, labels: [label] });
-  expect(prepare.mock.calls.length).toBeLessThanOrEqual(50);
-  expect(batch).toHaveBeenCalledTimes(2);
+  const result = await sync(1, ops, 'e', now + 2 * day);
+  expect(result.notes).toHaveLength(98);
+  expect(result).toMatchObject({
+    ackSeq: 100,
+    rejected: [],
+    labels: [label],
+    rev: 5,
+  });
+  expect(batches).toHaveBeenCalledTimes(4);
+  expect(prepare.mock.calls.length).toBeLessThanOrEqual(45);
 });
 
 test('pushCannotMaskACursorAheadOfTheServer', async () => {
   await sync(null, [put]);
   expect(await sync(2, [create])).toMatchObject({
+    full: true,
     rev: 2,
     notes: [note],
     labels: [label],

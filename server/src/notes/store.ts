@@ -21,7 +21,7 @@ export async function applyOps(
 }
 
 async function push(db: D1Database, uid: string, deviceId: string, ops: Op[]) {
-  for (let attempt = 0; attempt <= 3; attempt++) {
+  for (let attempt = 0; attempt <= 2; attempt++) {
     const current = await db
       .prepare(`SELECT rev, ${deviceSeq} AS seq FROM users WHERE uid=?`)
       .bind(uid, deviceId, uid)
@@ -232,6 +232,7 @@ export type SyncRequest = {
 type Note = Omit<Extract<Op, { type: 'note.create' }>, 'seq' | 'type'>;
 type Label = Omit<Extract<Op, { type: 'label.put' }>, 'seq' | 'type'>;
 export type SyncResponse = {
+  full?: true;
   ackSeq: number;
   rejected: { seq: number; code: 'invalid' | 'too_large' }[];
   epoch: string;
@@ -245,6 +246,7 @@ type PageRow = {
   epoch: string;
   rev: number;
   head: number;
+  full: number;
   id: string | null;
   label: number;
   deleted: number;
@@ -259,8 +261,10 @@ export async function readChanges(
   uid: string,
   since: number | null,
   epoch: string | null,
-): Promise<Pick<SyncResponse, 'epoch' | 'rev' | 'more' | 'notes' | 'labels'>> {
-  const now = Date.now();
+  now: number,
+): Promise<
+  Pick<SyncResponse, 'full' | 'epoch' | 'rev' | 'more' | 'notes' | 'labels'>
+> {
   const today = new Date(now).toISOString().slice(0, 10);
   const cutoff = now - 30 * 86_400_000;
   const expired = `uid=(SELECT uid FROM users WHERE uid=? AND purged_on<>?)
@@ -280,10 +284,12 @@ export async function readChanges(
       WHERE uid=? AND purged_on<>?`)
       .bind(today, uid, today),
     db
-      .prepare(`WITH cursor AS (
+      .prepare(`WITH snapshot AS (
       SELECT uid,epoch,rev AS head,
-        CASE WHEN ?1 IS NULL THEN rev WHEN epoch=?2 AND ?1<=rev THEN ?1 ELSE 0 END AS start
+        ?1 IS NOT NULL AND (epoch IS NOT ?2 OR ?1>rev) AS full
       FROM users WHERE uid=?3
+    ), cursor AS (
+      SELECT *,CASE WHEN full THEN 0 ELSE coalesce(?1,head) END AS start FROM snapshot
     ), page AS (
       SELECT *,coalesce((
         SELECT rev FROM notes WHERE uid=?3 AND rev>cursor.start
@@ -295,7 +301,7 @@ export async function readChanges(
       UNION ALL
       SELECT l.id,1 FROM page p JOIN labels l ON l.uid=p.uid AND l.rev>p.start AND l.rev<=p.rev
     )
-    SELECT p.epoch,p.head,p.rev,i.id,i.label,l.deleted,l.name,l.color,l.sort AS "order",
+    SELECT p.epoch,p.full,p.head,p.rev,i.id,i.label,l.deleted,l.name,l.color,l.sort AS "order",
       n.purged,n.text,n.pinned,n.created_at createdAt,n.updated_at updatedAt,
       n.deleted_at deletedAt,n.link_url linkUrl,n.link_title linkTitle,
       (SELECT json_group_array(label_id ORDER BY label_id) FROM note_labels
@@ -339,6 +345,7 @@ export async function readChanges(
     }
   }
   return {
+    ...(page.full ? { full: true as const } : {}),
     epoch: page.epoch,
     rev: page.rev,
     more: page.rev < page.head,
@@ -352,11 +359,12 @@ export async function sync(
   uid: string,
   request: SyncRequest,
   rejected: SyncResponse['rejected'],
+  now: number,
 ): Promise<SyncResponse> {
   const { deviceId, ops, since, epoch } = request;
   const { ackSeq, rev } = await push(db, uid, deviceId, ops);
   // A push or daily sweep can advance a rolled-back database past the client's cursor.
-  const start = since !== null && since > rev ? 0 : since;
-  const changes = await readChanges(db, uid, start, epoch);
+  const ahead = since !== null && since > rev;
+  const changes = await readChanges(db, uid, since, ahead ? null : epoch, now);
   return { ackSeq, rejected, ...changes };
 }
