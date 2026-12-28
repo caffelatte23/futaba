@@ -10,7 +10,18 @@ export const query = [
   'SELECT * FROM labels',
   'SELECT uid,id,hex(text) AS text,pinned,created_at,updated_at,deleted_at,link_url,link_title,purged,rev FROM notes',
   'SELECT * FROM note_labels',
-].join('; ');
+].map(sql => ({ sql }));
+
+function resultRows({ results, success }) {
+  if (success === false) throw new MigrationError('Invalid query result');
+  if (Array.isArray(results)) return results;
+  const { columns, rows } = results ?? {};
+  if (!Array.isArray(columns) || !Array.isArray(rows)) throw new MigrationError('Invalid query result');
+  return rows.map(values => {
+    if (!Array.isArray(values) || values.length !== columns.length) throw new MigrationError('Invalid query row');
+    return Object.fromEntries(columns.map((column, i) => [column, values[i]]));
+  });
+}
 
 function key(row) {
   return JSON.stringify([row.uid, row.id ?? row.note_id, row.label_id]);
@@ -21,8 +32,7 @@ export function verify(expected, json) {
   if (!Array.isArray(batch) || batch.length !== 4) throw new MigrationError('Expected four query results');
   let ok = true;
   for (const [i, [table, records]] of Object.entries(expected).entries()) {
-    const { results, success } = batch[i];
-    if (success === false || !Array.isArray(results)) throw new MigrationError('Invalid query result');
+    const results = resultRows(batch[i]);
     const actual = new Map(results.map(row => [key(row), row]));
     const differences = [];
     for (const record of records) {
@@ -53,7 +63,7 @@ export function readDump(path) {
 if (import.meta.main) {
   try {
     if (process.argv.length !== 3) throw new MigrationError('Pass one D1 JSON file or --sql');
-    if (process.argv[2] === '--sql') console.log(query);
+    if (process.argv[2] === '--sql') console.log(JSON.stringify(query));
     else {
       const dump = readDump(process.argv[2]);
       if (!verify(rows(...await source()), dump)) process.exitCode = 1;

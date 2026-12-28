@@ -2,9 +2,11 @@ import spec from '../../spec/sync.json' with { type: 'json' };
 
 export class MigrationError extends Error {}
 
-function ms(time) {
+function ms(time, id) {
+  if (!Number.isInteger(time?.seconds) || !Number.isInteger(time.nanoseconds))
+    throw new MigrationError('Invalid field: ' + id);
   const value = time.seconds * 1000 + Math.floor(time.nanoseconds / 1_000_000);
-  if (!Number.isSafeInteger(value)) throw new MigrationError('Invalid timestamp');
+  if (!Number.isSafeInteger(value)) throw new MigrationError('Invalid field: ' + id);
   return value;
 }
 
@@ -22,6 +24,8 @@ export function rows(user, notes, labels) {
   let index = 0;
   const nextRev = () => Math.floor(index++ / 100) + 1;
   for (const { id, name, color, order } of labels) {
+    if (typeof name !== 'string' || typeof color !== 'string')
+      throw new MigrationError('Invalid field: ' + id);
     if (!Number.isInteger(order) || order < labelOrderMin || order > labelOrderMax)
       throw new MigrationError('Invalid order: ' + id);
     data.labels.push({ uid, id, name, color, sort: order, deleted: 0, rev: nextRev() });
@@ -29,10 +33,11 @@ export function rows(user, notes, labels) {
   let dropped = 0;
   for (const n of notes) {
     const { id, text } = n;
+    if (typeof text !== 'string') throw new MigrationError('Invalid field: ' + id);
     if (Buffer.byteLength(text) > textBytes) throw new MigrationError('text limit: ' + id);
     data.notes.push({ uid, id, text, pinned: n.pinned ? 1 : 0,
-      created_at: ms(n.createdAt), updated_at: ms(n.updatedAt ?? n.createdAt),
-      deleted_at: n.deletedAt == null ? null : ms(n.deletedAt),
+      created_at: ms(n.createdAt, id), updated_at: ms(n.updatedAt ?? n.createdAt, id),
+      deleted_at: n.deletedAt == null ? null : ms(n.deletedAt, id),
       link_url: n.linkUrl ?? null, link_title: n.linkTitle ?? null, purged: 0, rev: nextRev() });
     for (const label_id of new Set(n.labelIds ?? [])) {
       if (known.has(label_id)) data.note_labels.push({ uid, note_id: id, label_id });
@@ -46,7 +51,8 @@ export function rows(user, notes, labels) {
 function literal(value) {
   if (value === null) return 'NULL';
   if (Number.isSafeInteger(value)) return String(value);
-  return "'" + value.replaceAll("'", "''").replaceAll('\0', "'||char(0)||'") + "'";
+  if (value.includes('\0')) return "CAST(X'" + Buffer.from(value).toString('hex') + "' AS TEXT)";
+  return "'" + value.replaceAll("'", "''") + "'";
 }
 
 export function toSql(user, notes, labels) {

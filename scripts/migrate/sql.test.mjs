@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { Timestamp } from 'firebase-admin/firestore';
 import { verify, query, readDump } from './verify.mjs';
 import { rows, toSql } from './sql.mjs';
 
@@ -12,6 +13,34 @@ const note = {
   createdAt: { seconds: 1, nanoseconds: 999999999 },
   updatedAt: { seconds: 2, nanoseconds: 999999 },
 };
+
+test('missing required fields identify the document', () => {
+  for (const field of ['text', 'createdAt'])
+    assert.throws(() => rows(user, [{ ...note, [field]: undefined }], []), { message: 'Invalid field: n' });
+  for (const field of ['name', 'color'])
+    assert.throws(() => rows(user, [], [{ ...label, [field]: undefined }]), { message: 'Invalid field: l' });
+});
+
+test('many NULs and Firestore createdAt fallback survive import', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(readFileSync('server/migrations/0001_init.sql', 'utf8'));
+  const text = '🌱' + '\0'.repeat(1500) + 'end';
+  for (const sql of toSql(user, [{ ...note, text, createdAt: new Timestamp(1, 999999999), updatedAt: undefined }], [label]))
+    db.exec(sql);
+  const row = db.prepare('SELECT hex(text) AS body, updated_at FROM notes').get();
+  assert.equal(row.body, Buffer.from(text).toString('hex').toUpperCase());
+  assert.equal(row.updated_at, 1999);
+});
+
+test('verify accepts cf d1 raw batch results', () => {
+  const expected = rows(user, [note], [label]);
+  const dump = Object.values(expected).map(([row]) => ({
+    success: true,
+    results: { columns: Object.keys(row), rows: [Object.entries(row).map(([k, v]) =>
+      k === 'text' ? Buffer.from(v).toString('hex').toUpperCase() : v)] },
+  }));
+  assert.equal(verify(expected, dump), true);
+});
 
 test('SQLite round trip and replay', (t) => {
   const log = t.mock.method(console, 'warn', () => {});
@@ -57,7 +86,7 @@ test('verify detects content changes and extra IDs without leaking text', t => {
   db.exec(readFileSync('server/migrations/0001_init.sql', 'utf8'));
   const args = [user, [note], [label]];
   for (const sql of toSql(...args)) db.exec(sql);
-  const dump = () => JSON.parse(JSON.stringify(query.split(';').map(sql => ({ results: db.prepare(sql).all() }))));
+  const dump = () => JSON.parse(JSON.stringify(query.map(({ sql }) => ({ results: db.prepare(sql).all() }))));
   const expected = rows(...args);
   assert.equal(verify(expected, dump()), true);
   db.exec("UPDATE notes SET text='private'; INSERT INTO note_labels VALUES ('u','extra','l')");

@@ -11,14 +11,16 @@ D1 はスキーマ適用済みで空のものを使う。照合が終わるま�
    エラー時は対象 ID を確認し、途中のファイルを適用しない。
 2. 調整役が対象を確認して cf d1 migrations apply <ID> --dir server/import --table import_log を実行する。
    中断時は同じファイルで再開する。再生成すると epoch が変わる。既存の行は上書きしない。
-3. node scripts/migrate/verify.mjs --sql が出す 4 文を順に 1 バッチで cf d1 query の --sql に渡す。
+3. node scripts/migrate/verify.mjs --sql が出す JSON（4 文）を 1 引数で渡す。
+   ローカルでは `cf d1 raw <ID> --local --batch '<JSON>'` を使う。
+   リモートでは調整役が対象を確認して `cf d1 raw <ID> --batch '<JSON>'` を使う。
    JSON 出力をリポジトリ外の非公開ファイルに直接保存する（UTF-8、PowerShell 7.4 以降の > など）。
-   cf が --json に対応している場合は指定する。配列または result 配下に 4 個の results が必要。
+   配列または result 配下に 4 個の results が必要。列名と行配列の組、行オブジェクト配列の両方に対応する。
    本文は NUL 以降も照合できるよう hex で取得する。出力を端末やログに流さない。
 4. fnox exec -- node scripts/migrate/verify.mjs <外部JSONパス> を実行する。
    表ごとに移行元件数、移行先件数、差分 ID を表示する。epoch は空でないことを確認する。
    終了コード 1 なら移行を止める。成功後は一時鍵を失効させ、SQL と JSON を安全に片付ける。
 
 ローカル検査は node --test scripts/migrate/sql.test.mjs。実データも鍵も不要。
-cf 1.4.0 では migrations apply --local は動作するが d1 query --local は 404 を返す。
+node --test scripts/migrate/local.test.mjs で一時ディレクトリの D1 に作り物のデータを入れ、途中再開・再適用・照合を検査する。
 ローカル検査で --local を外さない。
