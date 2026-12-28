@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import org.junit.Test
 import java.io.File
@@ -25,6 +26,25 @@ class SyncOpJsonTest {
                 .getValue("textBytes")
                 .jsonPrimitive.int,
         ).isEqualTo(TEXT_LIMIT_BYTES)
+    }
+
+    @Test
+    fun labelOrderBoundsMatchSharedSpec() {
+        val limits = spec().getValue("limits").jsonObject
+        val min = limits.getValue("labelOrderMin").jsonPrimitive.long
+        val max = limits.getValue("labelOrderMax").jsonPrimitive.long
+        assertThat(min).isEqualTo(Int.MIN_VALUE.toLong())
+        assertThat(max).isEqualTo(Int.MAX_VALUE.toLong())
+        val put = { order: Long -> """{"type":"label.put","seq":1,"id":"a","name":"x","color":"","order":$order}""" }
+        val patch = { order: Long -> """{"type":"label.patch","seq":1,"id":"a","set":{"order":$order}}""" }
+
+        for (json in listOf(put, patch)) {
+            for (ok in listOf(min, max)) Json.decodeFromString<SyncOp>(json(ok))
+            for (bad in listOf(min - 1, max + 1)) {
+                assertThat(runCatching { Json.decodeFromString<SyncOp>(json(bad)) }.exceptionOrNull())
+                    .isInstanceOf(IllegalArgumentException::class.java)
+            }
+        }
     }
 
     @Test

@@ -53,6 +53,12 @@ internal fun notePatch(
     set: JsonObjectBuilder.() -> Unit = {},
 ) = SyncOp.NotePatch(UNASSIGNED_SEQ, id, buildJsonObject(set), addLabels, removeLabels)
 
+/** Next order after the last label (+ [offset]); stops at the 32-bit top the server accepts instead of wrapping. */
+internal fun nextLabelOrder(
+    labels: Collection<Label>,
+    offset: Int = 0,
+): Int = ((labels.maxOfOrNull(Label::order) ?: -1).toLong() + 1 + offset).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
 /** New labels the text and [extraNames] need (as `label.put` ops) and the resulting label ids of the note. */
 private fun planLabels(
     snapshot: LocalSnapshot,
@@ -62,10 +68,9 @@ private fun planLabels(
 ): Pair<List<SyncOp.LabelPut>, List<String>> {
     val existing = snapshot.labels.values.toList()
     val resolved = resolveLabels(distinctLabelNames(parseHashtags(text) + extraNames), existing)
-    val firstOrder = (existing.maxOfOrNull(Label::order) ?: -1) + 1
     val puts =
         resolved.newNames.take(MAX_NEW_LABELS_PER_WRITE).mapIndexed { i, name ->
-            SyncOp.LabelPut(UNASSIGNED_SEQ, newId(), name, DEFAULT_LABEL_COLOR, firstOrder + i)
+            SyncOp.LabelPut(UNASSIGNED_SEQ, newId(), name, DEFAULT_LABEL_COLOR, nextLabelOrder(existing, i))
         }
     return puts to (resolved.existingIds + puts.map { it.id })
 }

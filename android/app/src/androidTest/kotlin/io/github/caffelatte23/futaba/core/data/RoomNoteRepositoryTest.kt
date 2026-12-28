@@ -7,9 +7,11 @@ import com.google.common.truth.Truth.assertThat
 import io.github.caffelatte23.futaba.core.data.local.FutabaDatabase
 import io.github.caffelatte23.futaba.core.data.local.deviceId
 import io.github.caffelatte23.futaba.core.data.local.pendingOps
+import io.github.caffelatte23.futaba.core.data.local.toEntity
 import io.github.caffelatte23.futaba.core.data.sync.SyncOp
 import io.github.caffelatte23.futaba.core.domain.filterNotes
 import io.github.caffelatte23.futaba.core.link.LinkTitleScheduler
+import io.github.caffelatte23.futaba.core.model.Label
 import io.github.caffelatte23.futaba.core.model.NoteFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.After
 import org.junit.Assert.assertThrows
 import org.junit.Before
@@ -40,6 +43,7 @@ private const val TIMEOUT_MS = 15_000L
 private const val UID = "u1"
 
 /** Runs on the device against an in-memory Room database. */
+@Suppress("LargeClass") // one fixture (database, repository, scope) shared by every repository test
 class RoomNoteRepositoryTest {
     @Suppress("InjectDispatcher") // test scope; nothing to inject
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -574,6 +578,213 @@ class RoomNoteRepositoryTest {
             second.close()
             context.deleteDatabase(name)
         }
+    }
+
+    private fun newLabel(name: String) = runBlocking { withTimeout(TIMEOUT_MS) { repo.createLabel(name) } }
+
+    private fun labelNames() = repo.labels.await { true }.map { it.name }
+
+    @Test
+    fun createLabelReusesACaseInsensitiveMatchOrRefusesItWhenAsked() {
+        val id = newLabel("Work")
+
+        assertThat(newLabel("WORK")).isEqualTo(id)
+        assertThrows(DuplicateLabelNameException::class.java) {
+            runBlocking { repo.createLabel("work", reuseExisting = false) }
+        }
+        assertThat(outbox().filterIsInstance<SyncOp.LabelPut>()).hasSize(1)
+    }
+
+    @Test
+    fun renameRefusesAnotherLabelsNameButAllowsChangingOwnCase() {
+        val work = newLabel("Work")
+        val home = newLabel("Home")
+
+        assertThrows(DuplicateLabelNameException::class.java) { runBlocking { repo.renameLabel(home, "WORK") } }
+        runBlocking { repo.renameLabel(work, "WORK") }
+
+        assertThat(labelNames()).containsExactly("WORK", "Home")
+        val patch = outbox().last() as SyncOp.LabelPatch
+        assertThat(patch.id).isEqualTo(work)
+        assertThat(patch.set).isEqualTo(buildJsonObject { put("name", JsonPrimitive("WORK")) })
+        assertThat(outbox().filterIsInstance<SyncOp.LabelPatch>()).hasSize(1)
+    }
+
+    @Test
+    fun renameAndColourOfAMissingLabelFailWithoutWriting() {
+        newLabel("Work")
+        val sent = outbox().size
+
+        assertThrows(IllegalStateException::class.java) { runBlocking { repo.renameLabel("bogus", "X") } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { repo.setLabelColor("bogus", "red") } }
+
+        assertThat(outbox()).hasSize(sent)
+    }
+
+    @Test
+    fun colourIsSavedAndOnlyTheColourIsSent() {
+        val id = newLabel("Work")
+
+        runBlocking { repo.setLabelColor(id, "red") }
+
+        assertThat(
+            repo.labels
+                .await { it.single().color == "red" }
+                .single()
+                .name,
+        ).isEqualTo("Work")
+        val patch = outbox().last() as SyncOp.LabelPatch
+        assertThat(patch.set).isEqualTo(buildJsonObject { put("color", JsonPrimitive("red")) })
+    }
+
+    @Test
+    fun reorderSendsOnlyMovedLabelsAndTheFlowFollowsTheOrder() {
+        val a = newLabel("A")
+        val b = newLabel("B")
+        val c = newLabel("C")
+        assertThat(labelNames()).containsExactly("A", "B", "C").inOrder()
+        val sent = outbox().size
+
+        repo.reorderLabels(listOf(a, c, b))
+
+        assertThat(repo.labels.await { it.map { l -> l.name } == listOf("A", "C", "B") }.map { it.order })
+            .containsExactly(0, 1, 2)
+            .inOrder()
+        val patches = outbox().drop(sent).filterIsInstance<SyncOp.LabelPatch>()
+        assertThat(patches.map { it.id }).containsExactly(c, b).inOrder()
+        assertThat(patches.map { it.set["order"] }).containsExactly(JsonPrimitive(1), JsonPrimitive(2)).inOrder()
+    }
+
+    @Test
+    fun labelsWithTheSameOrderAreListedInAStableOrder() {
+        runBlocking {
+            db.dao().upsertLabels(listOf(Label("b", "B", "", 0).toEntity(UID), Label("a", "A", "", 0).toEntity(UID)))
+        }
+
+        assertThat(repo.labels.await { it.size == 2 }.map { it.id }).containsExactly("a", "b").inOrder()
+    }
+
+    @Test
+    fun newLabelsGetTheNextOrderWithoutWrappingPastTheLimit() {
+        runBlocking { db.dao().upsertLabels(listOf(Label("top", "Top", "", Int.MAX_VALUE).toEntity(UID))) }
+
+        newLabel("Next")
+
+        val put = outbox().single() as SyncOp.LabelPut
+        assertThat(put.order).isEqualTo(Int.MAX_VALUE)
+    }
+
+    @Test
+    fun deleteLabelIsOneOpAndDetachesTrashedNotesToo() {
+        val live = repo.add("a #foo")
+        val trashed = repo.add("b #foo")
+        repo.delete(listOf(trashed))
+        val label = repo.labels.await { it.size == 1 }.single()
+        repo.notes.await { n -> n.size == 2 && n.all { label.id in it.labelIds } }
+        settle()
+        val sent = outbox().size
+
+        repo.deleteLabel(label.id)
+        repo.deleteLabel("bogus")
+        settle()
+
+        assertThat(repo.notes.await { n -> n.all { it.labelIds.isEmpty() } }.map { it.id })
+            .containsExactly(live, trashed)
+        assertThat(outbox().drop(sent).map { it::class.simpleName }).containsExactly("LabelDelete")
+    }
+
+    @Test
+    fun deleteLabelForUndoThenRestoreBringsBackTheLabelAndItsNotes() {
+        val live = repo.add("a #foo")
+        val trashed = repo.add("b #foo")
+        val other = repo.add("c")
+        repo.delete(listOf(trashed))
+        val label = repo.labels.await { it.size == 1 }.single()
+        repo.notes.await { n -> n.size == 3 && n.count { label.id in it.labelIds } == 2 }
+
+        val deleted = runBlocking { repo.deleteLabelForUndo(label.id) }
+        assertThat(deleted.noteIds).containsExactly(live, trashed)
+        assertThat(repo.labels.await { it.isEmpty() }).isEmpty()
+
+        runBlocking { repo.restoreLabel(deleted) }
+
+        assertThat(repo.labels.await { it.size == 1 }.single()).isEqualTo(label)
+        val notes = repo.notes.await { n -> n.count { label.id in it.labelIds } == 2 }
+        assertThat(notes.filter { label.id in it.labelIds }.map { it.id }).containsExactly(live, trashed)
+        assertThat(notes.single { it.id == other }.labelIds).isEmpty()
+    }
+
+    @Test
+    fun restoreReattachesOnlySurvivingNotes() {
+        val now = Instant.now()
+        val kept = repo.add("kept #foo")
+        val purged = repo.add("gone #foo")
+        val label = repo.labels.await { it.size == 1 }.single()
+        repo.notes.await { n -> n.size == 2 && n.all { label.id in it.labelIds } }
+        val deleted = runBlocking { repo.deleteLabelForUndo(label.id) }
+        setDeletedAt(purged, now.minus(Duration.ofDays(31)))
+        runBlocking { repo.purgeTrash(now) }
+        val sent = outbox().size
+
+        runBlocking { repo.restoreLabel(deleted) }
+
+        assertThat(
+            repo.notes
+                .await { n -> n.single().labelIds == listOf(label.id) }
+                .single()
+                .id,
+        ).isEqualTo(kept)
+        val ops = outbox().drop(sent)
+        assertThat(ops.map { it::class.simpleName }).containsExactly("LabelPut", "NotePatch").inOrder()
+        assertThat((ops[1] as SyncOp.NotePatch).id).isEqualTo(kept)
+    }
+
+    @Test
+    fun labelWritesGoToOutboxInOrder() {
+        val a = newLabel("A")
+        val b = newLabel("B")
+        runBlocking { repo.renameLabel(a, "A2") }
+        runBlocking { repo.setLabelColor(b, "red") }
+        repo.reorderLabels(listOf(b, a))
+        repo.deleteLabel(a)
+        settle()
+
+        val ops = outbox()
+        assertThat(ops.map { it::class.simpleName })
+            .containsExactly(
+                "LabelPut",
+                "LabelPut",
+                "LabelPatch",
+                "LabelPatch",
+                "LabelPatch",
+                "LabelPatch",
+                "LabelDelete",
+            ).inOrder()
+        assertThat(ops.map { it.id }).containsExactly(a, b, a, b, b, a, a).inOrder()
+        assertThat(ops.map { it.seq }).isInStrictOrder()
+        assertThat(ops.filterIsInstance<SyncOp.LabelDelete>()).hasSize(1)
+    }
+
+    @Test
+    fun unknownLabelIdsOnNotesAreIgnored() {
+        val id = repo.add("n #real")
+        val real =
+            repo.labels
+                .await { it.size == 1 }
+                .single()
+                .id
+        repo.setLabels(listOf(id), add = listOf("bogus"), remove = listOf("also-bogus"))
+        settle()
+        assertThat(outbox().filterIsInstance<SyncOp.NotePatch>()).isEmpty()
+        val stored = runBlocking { db.dao().notes(UID, listOf(id)).single() }
+        runBlocking { db.dao().upsertNotes(listOf(stored.copy(labelIds = "[\"ghost\",\"$real\"]"))) }
+
+        assertThat(
+            repo.notes
+                .await { n -> n.isNotEmpty() }
+                .single()
+                .labelIds,
+        ).containsExactly(real)
     }
 
     private fun setDeletedAt(

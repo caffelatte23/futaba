@@ -365,7 +365,7 @@ class RoomNoteRepository
                                 id,
                                 name,
                                 DEFAULT_LABEL_COLOR,
-                                (s.labels.values.maxOfOrNull(Label::order) ?: -1) + 1,
+                                nextLabelOrder(s.labels.values),
                             ),
                         )
                     }

@@ -65,7 +65,7 @@ interface FutabaDao {
     @Query("SELECT * FROM notes WHERE uid = :uid ORDER BY createdAt DESC")
     fun observeNotes(uid: String): Flow<List<NoteEntity>>
 
-    @Query("SELECT * FROM labels WHERE uid = :uid ORDER BY sortOrder")
+    @Query("SELECT * FROM labels WHERE uid = :uid ORDER BY sortOrder, id")
     fun observeLabels(uid: String): Flow<List<LabelEntity>>
 
     @Query("SELECT COUNT(DISTINCT noteId) FROM outbox WHERE uid = :uid")
