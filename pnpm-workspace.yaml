@@ -1,5 +1,7 @@
-packages: [extension, firebase, mcp]
+packages: [extension, firebase, mcp, server]
 
 allowBuilds:
   '@firebase/util': false
   protobufjs: false
+  esbuild: false
+  workerd: false

@@ -1,0 +1,24 @@
+{
+  "name": "server",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@caffelatte23/oxc-config": "0.1.0",
+    "@cloudflare/vite-plugin": "2.2.3",
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "@types/node": "^26.6.10",
+    "cf": "1.4.0",
+    "oxlint": "^1.95.0",
+    "typescript": "^5.9.3",
+    "vite": "8.4.6",
+    "vitest": "^4.1.12"
+  },
+  "scripts": {
+    "check": "node cf.ts workers types && tsc && oxlint && vitest run",
+    "dev": "node cf.ts dev --mode dev",
+    "build": "node cf.ts build",
+    "db:local": "node cf.ts db:local",
+    "deploy:dev": "pnpm run check && node cf.ts deploy dev",
+    "deploy:production": "pnpm run check && node cf.ts deploy production"
+  }
+}
