@@ -14,11 +14,14 @@
     "vitest": "^4.1.12"
   },
   "scripts": {
-    "check": "node cf.ts workers types && tsc && oxlint && vitest run",
-    "dev": "node cf.ts dev --mode dev",
+    "check": "node cf.ts workers types && tsc && node --test test/deploy.node.ts && oxlint && vitest run",
+    "dev": "node cf.ts dev --mode development",
     "build": "node cf.ts build",
     "db:local": "node cf.ts db:local",
-    "deploy:dev": "pnpm run check && node cf.ts deploy dev",
+    "deploy:dev": "pnpm run deploy:development",
+    "deploy:development": "pnpm run check && node cf.ts deploy development",
+    "secrets:development": "node cf.ts secrets development",
+    "secrets:production": "node cf.ts secrets production",
     "deploy:production": "pnpm run check && node cf.ts deploy production"
   },
   "dependencies": {
