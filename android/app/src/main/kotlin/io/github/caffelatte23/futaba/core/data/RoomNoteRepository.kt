@@ -76,18 +76,18 @@ class RoomNoteRepository
             val fail: (Throwable) -> Unit,
         )
 
-        private val queue = Channel<Job>(Channel.UNLIMITED)
+        private val closed = IllegalStateException("repository closed")
+
+        // A request that is dropped (consumer cancelled while receiving, queue cancelled) still completes.
+        private val queue = Channel<Job>(Channel.UNLIMITED) { it.fail(closed) }
 
         init {
-            scope.launch {
-                try {
-                    for (job in queue) job.run()
-                } finally {
-                    // The owning scope ended: refuse new work and fail what was never run, so nobody waits forever.
-                    queue.close()
-                    val closed = IllegalStateException("repository closed")
-                    generateSequence { queue.tryReceive().getOrNull() }.forEach { it.fail(closed) }
-                }
+            val consumer = scope.launch { for (job in queue) job.run() }
+            // Runs even when the scope was already cancelled and the body never started: refuse new work and
+            // fail what was never run, so nobody waits forever.
+            consumer.invokeOnCompletion {
+                queue.close()
+                generateSequence { queue.tryReceive().getOrNull() }.forEach { it.fail(closed) }
             }
         }
 

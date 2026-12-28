@@ -13,6 +13,7 @@ import io.github.caffelatte23.futaba.core.link.LinkTitleScheduler
 import io.github.caffelatte23.futaba.core.model.NoteFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -24,7 +25,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
@@ -446,14 +446,32 @@ class RoomNoteRepositoryTest {
         val second = cancelRepo.add("second")
 
         assertThat(cancelRepo.notes.await { n -> n.any { it.id == second } }.map { it.text }).contains("second")
+        assertThat(cancelling).containsExactly(true) // the cancellation really ran
     }
 
     @Test
     @Suppress("InjectDispatcher") // test scope; nothing to inject
-    fun afterTheOwningScopeEndsCallsFailLoudlyAndNeverHang() {
+    fun anAlreadyCancelledScopeRejectsCallsInsteadOfQueueingThem() {
+        val dead = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { it.cancel() }
+        val repo = RoomNoteRepository(db, uid, {}, dead)
+
+        assertThrows(IllegalStateException::class.java) { repo.add("x") }
+        runBlocking {
+            withTimeout(TIMEOUT_MS) {
+                assertThat(
+                    runCatching { repo.createLabel("x") }.exceptionOrNull(),
+                ).isInstanceOf(IllegalStateException::class.java)
+            }
+        }
+    }
+
+    @Test
+    @Suppress("InjectDispatcher") // test scope; nothing to inject
+    fun afterTheConsumerRanAndTheScopeEndsCallsFailLoudlyAndNeverHang() {
         val own = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val ended = RoomNoteRepository(db, uid, {}, own)
         runBlocking {
+            withTimeout(TIMEOUT_MS) { ended.createLabel("warm") } // the consumer has provably started and run a job
             own.cancel()
             own.coroutineContext[Job]!!.children.forEach { it.join() }
             withTimeout(TIMEOUT_MS) {
@@ -493,13 +511,18 @@ class RoomNoteRepositoryTest {
         blocking.add("x https://example.com/a") // holds the queue until the gate opens
         val result =
             runBlocking {
-                val pending = async { runCatching { blocking.createLabel("Late") } }
-                yield()
-                uid.value = "u2"
-                gate.countDown()
-                withTimeout(TIMEOUT_MS) { pending.await() }
+                try {
+                    // UNDISPATCHED: createLabel has captured the uid and queued itself before the switch.
+                    val pending =
+                        async(start = CoroutineStart.UNDISPATCHED) { runCatching { blocking.createLabel("Late") } }
+                    uid.value = "u2"
+                    gate.countDown()
+                    withTimeout(TIMEOUT_MS) { pending.await() }
+                } finally {
+                    gate.countDown()
+                    uid.value = UID
+                }
             }
-        uid.value = UID
 
         assertThat(result.isFailure).isTrue()
         assertThat(repo.labels.await { true }).isEmpty()
