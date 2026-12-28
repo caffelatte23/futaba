@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
 
-import cases from '../../spec/sync.json';
-import { foldOps, parseOps, type Op } from '../src/notes/ops';
+import spec from '../../spec/sync.json';
+import { TEXT_LIMIT_BYTES, foldOps, parseOps, type Op } from '../src/notes/ops';
+
+const { cases, limits } = spec;
 
 type Note = Extract<Op, { type: 'note.create' }>;
 type Label = Extract<Op, { type: 'label.put' }>;
@@ -188,4 +190,20 @@ test('validatesCreateAndPatchFields', () => {
     { type: 'note.purge', seq: 1, id: 'n', deletedAt: null },
   ])
     expect(parseOps([bad]).rejected).toHaveLength(1);
+});
+
+test('sharedTextLimit', () => {
+  expect(TEXT_LIMIT_BYTES).toBe(limits.textBytes);
+});
+
+test('ambiguousSeqNeverIdentifiesAnAcceptedOp', () => {
+  const first = { ...patch, seq: 3 };
+  expect(parseOps([first, first, patch])).toEqual({
+    ops: [first],
+    rejected: [
+      { seq: 0, code: 'invalid' },
+      { seq: 0, code: 'invalid' },
+    ],
+  });
+  expect(parseOps([{ seq: 1 }, patch]).ops).toEqual([]);
 });

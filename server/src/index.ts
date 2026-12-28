@@ -1,11 +1,17 @@
 import { createRemoteJWKSet, type JWTVerifyGetKey } from 'jose';
 
+import { parseOps } from './notes/ops.ts';
+import { applyOps, PushConflict } from './notes/store.ts';
 import {
   InvalidTokenError,
   UpstreamUnavailableError,
   verifyGoogleIdToken,
 } from './platform/google.ts';
-import { createSession, deleteSession } from './platform/session.ts';
+import {
+  createSession,
+  deleteSession,
+  readSession,
+} from './platform/session.ts';
 
 const googleKeys = createRemoteJWKSet(
   new URL('https://www.googleapis.com/oauth2/v3/certs'),
@@ -24,13 +30,20 @@ export async function handleRequest(
     Partial<Pick<Env, 'ALLOWED_EMAILS' | 'GOOGLE_CLIENT_IDS'>>,
   jwks: JWTVerifyGetKey,
 ): Promise<Response> {
-  if (new URL(request.url).pathname !== '/v1/session')
+  const { pathname } = new URL(request.url);
+  if (pathname !== '/v1/session' && pathname !== '/v1/sync')
     return new Response(null, { status: 404 });
-  if (request.method === 'DELETE') {
+  if (pathname === '/v1/session' && request.method === 'DELETE') {
     await deleteSession(env.DB, request);
     return new Response(null, { status: 204 });
   }
   if (request.method !== 'POST') return new Response(null, { status: 405 });
+
+  const now = Date.now();
+  const session =
+    pathname === '/v1/sync' ? await readSession(env.DB, request, now) : null;
+  if (pathname === '/v1/sync' && !session)
+    return new Response(null, { status: 401 });
 
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -42,8 +55,42 @@ export async function handleRequest(
     }
   }
   const body = await new Response(new Blob(chunks))
-    .json<{ idToken?: unknown; client?: unknown }>()
+    .json<Record<string, unknown>>()
     .catch(() => null);
+  if (session) {
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body) ||
+      body.since !== null ||
+      typeof body.deviceId !== 'string' ||
+      !body.deviceId.trim() ||
+      !Array.isArray(body.ops)
+    )
+      return new Response(null, { status: 400 });
+    const { ops, rejected } = parseOps(body.ops);
+    const { uid } = session;
+    try {
+      const { ackSeq } = await applyOps(env.DB, uid, body.deviceId, ops, now);
+      const user = await env.DB.prepare(
+        'SELECT epoch,rev FROM users WHERE uid=?',
+      )
+        .bind(uid)
+        .first();
+      return Response.json({
+        ackSeq,
+        rejected,
+        ...user,
+        more: false,
+        notes: [],
+        labels: [],
+      });
+    } catch (error) {
+      if (error instanceof PushConflict)
+        return new Response(null, { status: 409 });
+      throw error;
+    }
+  }
   const client = body?.client;
   if (client !== 'android' && client !== 'extension') {
     return Response.json({ error: 'invalid_client' }, { status: 400 });
