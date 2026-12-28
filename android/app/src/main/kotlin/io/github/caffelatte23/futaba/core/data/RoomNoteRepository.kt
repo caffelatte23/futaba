@@ -154,7 +154,7 @@ class RoomNoteRepository
                 }
             }
             check(
-                queue.trySend(Request(run) { result.completeExceptionally(it) }).isSuccess,
+                consumer.isActive && queue.trySend(Request(run) { result.completeExceptionally(it) }).isSuccess,
             ) { "$op failed: repository closed" }
             return result
         }

@@ -453,10 +453,9 @@ class RoomNoteRepositoryTest {
     fun anAlreadyCancelledScopeRejectsCallsInsteadOfQueueingThem() {
         val dead = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { it.cancel() }
         val repo = RoomNoteRepository(db, uid, {}, dead)
-        runBlocking { repo.consumer.join() }
-
         assertThrows(IllegalStateException::class.java) { repo.add("x") }
         runBlocking {
+            repo.consumer.join()
             withTimeout(TIMEOUT_MS) {
                 assertThat(
                     runCatching { repo.createLabel("x") }.exceptionOrNull(),
@@ -473,6 +472,7 @@ class RoomNoteRepositoryTest {
         runBlocking {
             withTimeout(TIMEOUT_MS) { ended.createLabel("warm") } // the consumer has provably started and run a job
             own.cancel()
+            assertThrows(IllegalStateException::class.java) { ended.add("x") }
             ended.consumer.join()
             withTimeout(TIMEOUT_MS) {
                 assertThat(
@@ -480,7 +480,6 @@ class RoomNoteRepositoryTest {
                 ).isInstanceOf(IllegalStateException::class.java)
             }
         }
-        assertThrows(IllegalStateException::class.java) { ended.add("x") }
     }
 
     @Test
