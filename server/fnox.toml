@@ -1,0 +1,2 @@
+[secrets]
+FUTABA_ALLOWED_EMAILS= { provider = "keychain", value = "FUTABA_ALLOWED_EMAILS", description = "Futaba Worker: Google accounts allowed to sign in" }
