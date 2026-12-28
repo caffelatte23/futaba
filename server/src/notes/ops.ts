@@ -96,6 +96,7 @@ function valid(value: Fields): value is Fields & Op {
 }
 
 type Rejection = { seq: number; code: 'invalid' | 'too_large' };
+export const TEXT_LIMIT_BYTES = 500_000;
 const encoder = new TextEncoder();
 
 export function parseOps(input: unknown): { ops: Op[]; rejected: Rejection[] } {
@@ -106,14 +107,17 @@ export function parseOps(input: unknown): { ops: Op[]; rejected: Rejection[] } {
 
   let previous = 0;
   for (const value of input) {
-    const seq =
+    const candidate =
       record(value) && typeof value.seq === 'number' && integer(value.seq)
         ? value.seq
         : 0;
+    // Reserve every increasing seq, even on rejection. Report repeats and descending seqs as 0.
+    const seq = candidate > previous ? candidate : 0;
+    if (seq) previous = seq;
     if (input.length > 100) {
       rejected.push({ seq, code: 'too_large' });
     } else if (
-      seq <= previous ||
+      seq === 0 ||
       !record(value) ||
       !valid(value) ||
       (value.type === 'label.delete' && input.length !== 1)
@@ -126,12 +130,11 @@ export function parseOps(input: unknown): { ops: Op[]; rejected: Rejection[] } {
           : value.type === 'note.patch'
             ? value.set.text
             : undefined;
-      if (text && encoder.encode(text).length > 500_000) {
+      if (text && encoder.encode(text).length > TEXT_LIMIT_BYTES) {
         rejected.push({ seq, code: 'too_large' });
       } else {
         ops.push(value);
       }
-      previous = seq;
     }
   }
   return { ops, rejected };
