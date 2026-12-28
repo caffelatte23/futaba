@@ -40,10 +40,11 @@ description: Futaba の実装を調整役（Opus）として進めるときの�
 
 - 1 Issue ＝ 1 ブランチ ＝ 1 PR。スタックは `gh stack` で作る。最初の段で `gh stack init <ブランチ>`、次の段は一番上の段にいる状態で `gh stack add <ブランチ>`。実装担当にはそのブランチを渡す。実装担当はコミットまでで、`gh stack` は調整役だけが使う
 - PR は `gh stack submit` で作る（下の段が base になる）。レビューには、その段だけの差分（`git diff <下の段>..<この段>`）を渡す
-- マージは下から 1 つずつ: 一番下を `ship.sh` で squash マージ → `gh stack sync` で残りを main に積み直す → 次の段で `pnpm check`（push の検査）→ 次を `ship.sh`。`ship.sh` は base が main でなければ止まる
+- マージは下から 1 つずつ: 一番下を `ship.sh` で squash マージ → 残りを main に積み直す。**`gh stack sync` は squash 済みの段を積み直そうとして衝突する**ので、`git fetch` のあと `git rebase --onto origin/main <マージした段> <次の段>` で外し、上の段も順に積み直す。スタックが空になったら `gh stack unstack --local` で追跡を消し、次の段は `gh stack init` から始める → 次の段で `pnpm check`（push の検査）→ 次を `ship.sh`。`ship.sh` は base が main でなければ止まる
 - 未承認の段は 2 つまで。下の段を直したら `gh stack rebase` で上に反映し、上の段のレビューに「下の段が変わった」と伝える
 - 積み直しで衝突したら、調整役が機械的に解消する（CHANGELOG は両方の行を残す）。中身の判断が要る衝突は、その段の実装担当に戻す
 - Issue が閉じたことを毎回確かめる
+- 実装担当の作業フォルダで別の段の作業が進んでいるときは、`git worktree add` の一時フォルダ（パスは短く。長いと Windows で消せない。消すときは `Remove-Item -LiteralPath '\\?\<パス>' -Recurse`）から `ship.sh` を走らせる。pre-push の検査がその段の中身で走るようにするため
 
 ## 秘密情報（v2 から）
 

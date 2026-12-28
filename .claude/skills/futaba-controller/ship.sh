@@ -26,5 +26,7 @@ fi
 CMT=$(mktemp)
 for f in "$@"; do echo "### $(basename "$f")"; echo; cat "$f"; echo; done > "$CMT"
 gh pr comment "$BR" -R $R --body-file "$CMT"
-gh pr merge "$BR" -R $R --squash --delete-branch
+# Without --subject, a one-commit PR is squashed under the commit's own message, not the PR title.
+PR=$(gh pr view "$BR" -R $R --json number --jq .number)
+gh pr merge "$BR" -R $R --squash --delete-branch --subject "$TITLE (#$PR)"
 gh pr view "$BR" -R $R --json number,state,mergeCommit --jq '"#\(.number) \(.state) \(.mergeCommit.oid[0:7])"'
