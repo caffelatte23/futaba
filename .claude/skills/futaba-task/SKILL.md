@@ -39,6 +39,8 @@ description: Futaba の実装タスク（Issue / 計画の Task N）を1つ実�
 - 端末（エミュレータ）と Firebase エミュレータは全エージェントで共有。**使ってよいと指示されたときだけ使う**。使う場合も `adb` で他の instrumentation が動いていたら 90 秒待って再試行し、他のプロセスを止めない。`pnpm check:device` は調整役がまとめて走らせる。
 - `--no-verify` 禁止。静的に検査できる規約は lint 設定へ（AGENTS.md ではなく）。
 - **`firebase-debug.log` / `firestore-debug.log` を表示（cat・抜粋・grep 結果の出力）しない。** Firebase CLI はプロセスの環境変数を丸ごと書き出すため、API キー等の秘密情報が漏れる。ポート競合などの調査は `netstat` やプロセス一覧で行う。環境変数（`env`・`printenv`・`$env:`）も表示しない。
+- **秘密情報は fnox が持つ。`fnox get`・`fnox export`・`fnox env` を実行しない。** 秘密情報が要る手順に来たら止めて報告する（登録は利用者が行う）。
+- **Cloudflare のリモートに触らない。** `cf deploy`、`--local` の無い `cf d1` の書き込み、`cf workers secrets` は実行しない（既定がリモートで、確認にも自動で同意するため）。手元は `--local` と `cf dev` だけ。
 
 ## 報告
 

@@ -35,4 +35,21 @@ description: Futaba の実装を調整役（Opus）として進めるときの�
 - `check:device` は他に何も動いていないときに、エミュレータを `-memory 1536 -no-window` で起動して走らせる（v1.2 ではこれで自動停止されずに通った）。
 - タスク完了時と自動停止が起きたときに後片付け: 親のいない Firestore エミュレータ（cloud-firestore-emulator の java）・Gradle/Kotlin デーモン・エミュレータを確認し、誰も作業していなければ止める。コマンドラインまで確認し、ユーザーのアプリ（Claude/Codex/ChatGPT デスクトップ等）は止めない。
 - `ship.sh` は `CLOSE=Closes` か `CLOSE=Refs` を必ず付けて実行する（未指定ならスクリプトが止まる）。
+
+## 積み重ね PR（v2 から）
+
+- 1 Issue ＝ 1 ブランチ ＝ 1 PR。スタックは `gh stack` で作る。最初の段で `gh stack init <ブランチ>`、次の段は一番上の段にいる状態で `gh stack add <ブランチ>`。実装担当にはそのブランチを渡す。実装担当はコミットまでで、`gh stack` は調整役だけが使う
+- PR は `gh stack submit` で作る（下の段が base になる）。レビューには、その段だけの差分（`git diff <下の段>..<この段>`）を渡す
+- マージは下から 1 つずつ: 一番下を `ship.sh` で squash マージ → `gh stack sync` で残りを main に積み直す → 次の段で `pnpm check`（push の検査）→ 次を `ship.sh`。`ship.sh` は base が main でなければ止まる
+- 未承認の段は 2 つまで。下の段を直したら `gh stack rebase` で上に反映し、上の段のレビューに「下の段が変わった」と伝える
+- 積み直しで衝突したら、調整役が機械的に解消する（CHANGELOG は両方の行を残す）。中身の判断が要る衝突は、その段の実装担当に戻す
+- Issue が閉じたことを毎回確かめる
+
+## 秘密情報（v2 から）
+
+- 秘密情報は fnox で扱う（キーチェーンか 1Password）。値の登録は利用者が `fnox set <名前>` を自分で打つ。会話に値を貼ってもらわない・コマンドの引数に値を書かない
+- 使うときは `fnox exec -- <コマンド>` で環境変数として渡す。`fnox get`・`export`・`env`・`list --values` は使わない。確認は `fnox list`・`fnox check --all`
+- Worker の秘密情報は `fnox exec -- sh -c 'printf %s "$名前" | cf workers secrets update 名前 --worker <Worker> --type secret_text'` の形で入れる（値を画面に出さない）
+- `.dev.vars` と `server/.env.<mode>` には秘密でない値（手元用のダミー、D1 の ID など）だけを置く
+- 本番（リモート）の D1 と Worker に書く操作は、調整役が `server/package.json` のスクリプトからだけ行う。`cf d1` は何も付けないとリモートに書き、対話できない場所では確認に自動で同意するため
 - `.superpowers/` は gitignore。台帳・brief・report・review はそこに置く。
