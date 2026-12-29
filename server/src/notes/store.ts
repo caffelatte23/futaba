@@ -166,23 +166,25 @@ async function push(db: D1Database, uid: string, deviceId: string, ops: Op[]) {
         next,
         JSON.stringify(creates),
       );
+    // Drive primary-key lookups from the patches, not a scan of every user note.
     if (patches.length)
       write(
-        `UPDATE notes SET
+        `WITH patch AS MATERIALIZED (SELECT value FROM json_each(?))
+      UPDATE notes SET
       text=coalesce(value->>'text',text), pinned=coalesce(value->>'pinned',pinned),
       updated_at=coalesce(value->>'updatedAt',updated_at),
       deleted_at=CASE WHEN value->'deletedAt' IS NULL THEN deleted_at ELSE value->>'deletedAt' END,
       link_url=CASE WHEN value->'linkUrl' IS NULL THEN link_url ELSE value->>'linkUrl' END,
       link_title=CASE WHEN value->'linkTitle' IS NULL THEN link_title ELSE value->>'linkTitle' END, rev=?
-      FROM json_each(?) j WHERE notes.uid=? AND notes.id=j.value->>'id'`,
-        next,
+      FROM patch j WHERE notes.uid=? AND notes.id=j.value->>'id'`,
         JSON.stringify(patches),
+        next,
         uid,
       );
     if (adds.length)
       write(
         `INSERT OR IGNORE INTO note_labels SELECT ?,j.value->>0,l.id
-      FROM json_each(?) j JOIN json_each(j.value->1) link JOIN labels l ON l.uid=? AND l.id=link.value WHERE l.deleted=0`,
+      FROM json_each(?) j JOIN json_each(j.value->1) link CROSS JOIN labels l ON l.uid=? AND l.id=link.value WHERE l.deleted=0`,
         uid,
         JSON.stringify(adds),
         uid,
@@ -256,6 +258,15 @@ type PageRow = {
 } & Omit<Note, 'id' | 'pinned' | 'labelIds'> &
   Omit<Label, 'id'>;
 
+// Match SQLite UTF-8 order without building a temporary sort tree per note.
+function compareIds(a: string, b: string) {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const diff = a.codePointAt(i)! - b.codePointAt(i)!;
+    if (diff) return diff;
+  }
+  return a.length - b.length;
+}
+
 export async function readChanges(
   db: D1Database,
   uid: string,
@@ -283,6 +294,7 @@ export async function readChanges(
       .prepare(`UPDATE users SET purged_on=?,rev=rev+(changes()>0)
       WHERE uid=? AND purged_on<>?`)
       .bind(today, uid, today),
+    // Compute the boundary once. The label side carries the cursor even on an empty page.
     db
       .prepare(`WITH snapshot AS (
       SELECT uid,epoch,rev AS head,
@@ -290,25 +302,25 @@ export async function readChanges(
       FROM users WHERE uid=?3
     ), cursor AS (
       SELECT *,CASE WHEN full THEN 0 ELSE coalesce(?1,head) END AS start FROM snapshot
-    ), page AS (
+    ), page AS MATERIALIZED (
       SELECT *,coalesce((
         SELECT rev FROM notes WHERE uid=?3 AND rev>cursor.start
         UNION ALL SELECT rev FROM labels WHERE uid=?3 AND rev>cursor.start
         ORDER BY rev LIMIT 1 OFFSET 499
       ),head) AS rev FROM cursor
-    ), items AS (
-      SELECT n.id,0 AS label FROM page p JOIN notes n ON n.uid=p.uid AND n.rev>p.start AND n.rev<=p.rev
-      UNION ALL
-      SELECT l.id,1 FROM page p JOIN labels l ON l.uid=p.uid AND l.rev>p.start AND l.rev<=p.rev
     )
-    SELECT p.epoch,p.full,p.head,p.rev,i.id,i.label,l.deleted,l.name,l.color,l.sort AS "order",
+    SELECT p.epoch,p.full,p.head,p.rev,l.id,1 AS label,l.deleted,l.name,l.color,l.sort AS "order",
+      NULL AS purged,NULL AS text,NULL AS pinned,NULL AS createdAt,NULL AS updatedAt,
+      NULL AS deletedAt,NULL AS linkUrl,NULL AS linkTitle,NULL AS labelIds
+    FROM page p LEFT JOIN labels l ON l.uid=p.uid AND l.rev>p.start AND l.rev<=p.rev
+    UNION ALL
+    SELECT NULL,NULL,NULL,NULL,n.id,0,NULL,NULL,NULL,NULL,
       n.purged,n.text,n.pinned,n.created_at createdAt,n.updated_at updatedAt,
       n.deleted_at deletedAt,n.link_url linkUrl,n.link_title linkTitle,
-      (SELECT json_group_array(label_id ORDER BY label_id) FROM note_labels
-        WHERE uid=p.uid AND note_id=n.id) labelIds
-    FROM page p LEFT JOIN items i ON 1
-    LEFT JOIN notes n ON i.label=0 AND n.uid=p.uid AND n.id=i.id
-    LEFT JOIN labels l ON i.label=1 AND l.uid=p.uid AND l.id=i.id`)
+      json_group_array(a.label_id) FILTER (WHERE a.label_id IS NOT NULL)
+    FROM notes n LEFT JOIN note_labels a ON a.uid=n.uid AND a.note_id=n.id
+    WHERE n.uid=?3 AND n.rev>(SELECT start FROM page) AND n.rev<=(SELECT rev FROM page)
+    GROUP BY n.rev,n.id`)
       .bind(since, epoch, uid),
   ]);
   const rows = results.at(-1)!.results;
@@ -340,7 +352,7 @@ export async function readChanges(
         deletedAt,
         linkUrl,
         linkTitle,
-        labelIds: JSON.parse(row.labelIds),
+        labelIds: JSON.parse(row.labelIds).sort(compareIds),
       });
     }
   }
