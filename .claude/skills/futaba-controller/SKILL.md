@@ -32,7 +32,7 @@ description: Futaba の実装を調整役（Opus）として進めるときの�
 - 画面の見た目を変えるタスクは、レビュアーがデザインボードを読めないことがある。ボードの該当マークアップ（生成元 `gen.js` の該当行）をレビューの入力に渡し、数値の照合を頼む。マージ前に調整役が実機のスクリーンショットをボードと見比べる。
 - 同時に動かすエージェントは2本まで（15.6GB のメモリでエミュレータ・Gradle・Firestore エミュレータが重なると OS に自動停止される）。Gradle を使う作業（実装・ship・check:device）は1本ずつ、読むだけのレビューは並べてよい。
 - Gradle の作業が終わるたびに `gradlew --stop` と Kotlin デーモンの停止をする（残ったデーモンだけで約3GB）。
-- `check:device` は他に何も動いていないときに、エミュレータを `-memory 1536 -no-window` で起動して走らせる（v1.2 ではこれで自動停止されずに通った）。
+- `check:device` は他に何も動いていないときに、エミュレータを `-memory 1536 -no-window` で起動して走らせる（v1.2 ではこれで自動停止されずに通った）。**エミュレータを動かす間は、他のエージェントの実装・Gradle・workerd を一切並べない**（並べて 3 つまとめて自動停止された）。読むだけのレビューは可。別のプロジェクトの Gradle が動いていると単独でも止まるので、始める前に `java` のプロセスを確かめる。エミュレータは 1 つだけ（2 つ目が残っていて 2.8GB 使っていたことがある）。終わったら `adb devices` で `emulator-*` が残っていないことを確かめる
 - タスク完了時と自動停止が起きたときに後片付け: 親のいない Firestore エミュレータ（cloud-firestore-emulator の java）・Gradle/Kotlin デーモン・エミュレータを確認し、誰も作業していなければ止める。コマンドラインまで確認し、ユーザーのアプリ（Claude/Codex/ChatGPT デスクトップ等）は止めない。
 - `ship.sh` は `CLOSE=Closes` か `CLOSE=Refs` を必ず付けて実行する（未指定ならスクリプトが止まる）。
 
@@ -46,11 +46,20 @@ description: Futaba の実装を調整役（Opus）として進めるときの�
 - Issue が閉じたことを毎回確かめる
 - 実装担当の作業フォルダで別の段の作業が進んでいるときは、`git worktree add` の一時フォルダ（パスは短く。長いと Windows で消せない。消すときは `Remove-Item -LiteralPath '\\?\<パス>' -Recurse`）から `ship.sh` を走らせる。pre-push の検査がその段の中身で走るようにするため
 
+## Cloudflare（v2 から）
+
+- **リモートの D1 に負荷試験をしない。** 確かめるのはローカルの D1（`--local`、`cf dev`、vitest）で。Free は D1 の読み取りが 500 万行/日で、受信のクエリの非効率に気付かず負荷試験をして上限に当たった（#150）
+- クエリを変えたら、ローカルの D1 の `meta.rows_read` で読み取り行数を測るテスト（`server/test/reads.test.ts`）を通す
+- リモートの使用量は `cf d1 insights queries --database-id <ID> --order-by rows_read` で見る
+
 ## 秘密情報（v2 から）
 
 - 秘密情報は fnox で扱う（キーチェーンか 1Password）。値の登録は利用者が `fnox set <名前>` を自分で打つ。会話に値を貼ってもらわない・コマンドの引数に値を書かない
 - 使うときは `fnox exec -- <コマンド>` で環境変数として渡す。`fnox get`・`export`・`env`・`list --values` は使わない。確認は `fnox list`・`fnox check --all`
+- Worker への初回デプロイは `fnox exec -- pnpm --filter server deploy:<mode>`（秘密情報を一時ファイルで渡し、終わったら消す）。2 回目以降の秘密情報の更新は `secrets:<mode>`
 - Worker の秘密情報は `fnox exec -- sh -c 'printf %s "$名前" | cf workers secrets update 名前 --worker <Worker> --type secret_text'` の形で入れる（値を画面に出さない）
 - `.dev.vars` と `server/.env.<mode>` には秘密でない値（手元用のダミー、D1 の ID など）だけを置く
 - 本番（リモート）の D1 と Worker に書く操作は、調整役が `server/package.json` のスクリプトからだけ行う。`cf d1` は何も付けないとリモートに書き、対話できない場所では確認に自動で同意するため
+- `ship.sh` の後片付け（ブランチの削除など）は、`ship.sh` の成功を確かめてから `&&` でつなぐ（失敗したのにブランチを消したことがある）。実装担当の「直した」という報告は、コードを grep して確かめる（入っていなかったことがある）
+- Codex の利用上限に当たったら、作業フォルダの未コミットの変更を確かめ、別のブランチに切り替えない（切り替えて持ち越したことがある）
 - `.superpowers/` は gitignore。台帳・brief・report・review はそこに置く。
