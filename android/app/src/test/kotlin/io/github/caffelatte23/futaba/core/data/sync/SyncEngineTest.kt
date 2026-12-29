@@ -7,7 +7,9 @@ import io.github.caffelatte23.futaba.core.data.fakePrefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -26,7 +28,12 @@ private class FakeStore : SyncStore {
 
     fun left(uid: String) = ops.filter { it.first == uid }.map { it.second.seq }
 
-    override suspend fun deviceId(uid: String) = "dev-$uid"
+    var deviceIdCalls = 0
+
+    override suspend fun deviceId(uid: String): String {
+        deviceIdCalls++
+        return "dev-$uid"
+    }
 
     override suspend fun pending(
         uid: String,
@@ -55,11 +62,25 @@ private class FakeApi : FutabaApi {
     var maxRunning = 0
     var handler: suspend (Int, SyncRequest) -> SyncResponse = { _, r -> ok(r) }
 
+    // Like the Worker: ackSeq moves to the last accepted op and stays put when every op in the batch is rejected.
+    var serverSeq = 0L
+    val rejectSeqs = mutableSetOf<Long>()
+
     fun ok(
         r: SyncRequest,
         rejected: List<Long> = emptyList(),
+    ): SyncResponse {
+        rejectSeqs += rejected
+        val fresh = r.ops.filter { it.seq > serverSeq }
+        fresh.filter { it.seq !in rejectSeqs }.lastOrNull()?.let { serverSeq = it.seq }
+        return response(serverSeq, fresh.filter { it.seq in rejectSeqs }.map { it.seq })
+    }
+
+    private fun response(
+        ack: Long,
+        rejected: List<Long>,
     ) = SyncResponse(
-        ackSeq = r.ops.last().seq,
+        ackSeq = ack,
         rejected = rejected.map { SyncRejected(it, "too_large") },
         epoch = "e",
         rev = 1,
@@ -103,7 +124,10 @@ class SyncEngineTest {
     private val logs = mutableListOf<String>()
 
     private fun TestScope.engine() =
-        SyncEngine(api, sessions, store, this, wait = { delays += it }, log = { logs += it })
+        SyncEngine(api, sessions, store, this, wait = {
+            delays += it
+            delay(it)
+        }, log = { logs += it })
 
     @Test
     fun pushesInSeqOrderInChunksOf100() =
@@ -178,9 +202,9 @@ class SyncEngineTest {
     fun onlyOneSyncRunsAtATime() =
         runTest {
             store.add("u1", purge(1))
-            val gate = CompletableDeferred<Unit>()
+            val gates = listOf(CompletableDeferred<Unit>(), CompletableDeferred<Unit>())
             api.handler = { n, r ->
-                if (n == 1) gate.await()
+                gates[n - 1].await()
                 api.ok(r)
             }
             val engine = engine()
@@ -192,14 +216,18 @@ class SyncEngineTest {
             val now = async { engine.syncNow() }
             runCurrent()
             assertThat(now.isCompleted).isFalse()
-            gate.complete(Unit)
+            gates[0].complete(Unit)
+            runCurrent()
+            // The first run is still sending op 2; syncNow needs a run that starts after its call.
+            assertThat(api.requests).hasSize(2)
+            assertThat(now.isCompleted).isFalse()
+            gates[1].complete(Unit)
             advanceUntilIdle()
             assertThat(now.await()).isTrue()
             assertThat(api.maxRunning).isEqualTo(1)
-            // The three requests during the first run became one follow-up run.
-            assertThat(api.requests.map { r -> r.second.ops.map { it.seq } })
-                .containsExactly(listOf(1L), listOf(2L))
-                .inOrder()
+            // Three requests and one syncNow during the first run became exactly one follow-up run.
+            assertThat(store.deviceIdCalls).isEqualTo(2)
+            assertThat(api.requests).hasSize(2)
         }
 
     @Test
@@ -208,7 +236,8 @@ class SyncEngineTest {
             store.add("u1", purge(1))
             var failures = 12
             api.handler = { _, r -> if (failures-- > 0) throw ApiException.Temporary(503, null, null) else api.ok(r) }
-            engine().syncNow()
+            val engine = engine()
+            engine.syncNow()
             advanceUntilIdle()
             assertThat(delays.take(9))
                 .containsExactly(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 64_000L, 128_000L, 256_000L)
@@ -219,7 +248,7 @@ class SyncEngineTest {
             store.add("u1", purge(2))
             failures = 1
             api.handler = { _, r -> if (failures-- > 0) throw ApiException.Temporary(409, null, null) else api.ok(r) }
-            engine().syncNow()
+            engine.syncNow()
             advanceUntilIdle()
             assertThat(delays).containsExactly(1_000L)
         }
@@ -285,5 +314,136 @@ class SyncEngineTest {
             assertThat(engine.status.value.stopped).isTrue()
             assertThat(store.left("u1")).containsExactly(1L)
             assertThat(logs.joinToString()).doesNotContain("n1")
+        }
+
+    @Test
+    fun fullyRejectedBatchIsProgressAndLaterOpsAreSent() =
+        runTest {
+            api.serverSeq = 9
+            api.rejectSeqs += 10
+            store.add("u1", SyncOp.LabelDelete(10, "l"), purge(11))
+            val engine = engine()
+            assertThat(engine.syncNow()).isTrue()
+            assertThat(api.requests.map { r -> r.second.ops.map { it.seq } }).containsExactly(listOf(10L), listOf(11L))
+            assertThat(store.left("u1")).containsExactly(10L)
+            assertThat(engine.status.value.rejected).isEqualTo(1)
+        }
+
+    @Test
+    fun oversizedOpIsKeptMarkedAndDoesNotBlock() =
+        runTest {
+            // 500,000 quotes pass the 500 KB text limit but escape to 1,000,000 bytes: no request can carry them.
+            store.add("u1", create(1, "\"".repeat(500_000)), purge(2))
+            val engine = engine()
+            assertThat(engine.syncNow()).isTrue()
+            assertThat(api.requests.map { r -> r.second.ops.map { it.seq } }).containsExactly(listOf(2L))
+            assertThat(store.left("u1")).containsExactly(1L)
+            assertThat(store.rejected).containsExactly(1L)
+            assertThat(engine.status.value.rejected).isEqualTo(1)
+        }
+
+    @Test
+    fun escapingHeavyOpsRespectTheBodyLimitAtTheBoundary() =
+        runTest {
+            // 495,000 quotes escape to about 990 KB and fit alone; two of 300,000 (600 KB each) never share one.
+            store.add(
+                "u1",
+                create(1, "\"".repeat(495_000)),
+                create(2, "\"".repeat(300_000)),
+                create(3, "\"".repeat(300_000)),
+            )
+            assertThat(engine().syncNow()).isTrue()
+            assertThat(api.requests.map { r -> r.second.ops.map { it.seq } })
+                .containsExactly(listOf(1L), listOf(2L), listOf(3L))
+                .inOrder()
+            api.requests.forEach {
+                assertThat(Json.encodeToString(SyncRequest.serializer(), it.second).toByteArray().size)
+                    .isLessThan(1_000_000)
+            }
+            assertThat(store.rejected).isEmpty()
+        }
+
+    @Test
+    fun queuedRequestWaitsForTheRetryDeadline() =
+        runTest {
+            store.add("u1", purge(1))
+            val gate = CompletableDeferred<Unit>()
+            var calls = 0
+            api.handler = { _, r ->
+                if (++calls == 1) {
+                    gate.await()
+                    throw ApiException.Temporary(429, null, 600)
+                }
+                api.ok(r)
+            }
+            val engine = engine()
+            engine.request()
+            runCurrent()
+            engine.request() // queued while the first send is in flight
+            gate.complete(Unit)
+            runCurrent()
+            assertThat(api.requests).hasSize(1)
+            advanceTimeBy(599_999)
+            runCurrent()
+            assertThat(api.requests).hasSize(1)
+            advanceTimeBy(1)
+            runCurrent()
+            assertThat(api.requests).hasSize(2)
+            assertThat(delays).containsExactly(600_000L)
+        }
+
+    @Test
+    fun onlyOneRetryTimerExists() =
+        runTest {
+            store.add("u1", purge(1))
+            var calls = 0
+            api.handler = { _, r ->
+                when (++calls) {
+                    1 -> throw ApiException.Temporary(429, null, 600)
+                    2 -> throw ApiException.Temporary(503, null, null)
+                    else -> api.ok(r)
+                }
+            }
+            val engine = engine()
+            assertThat(engine.syncNow()).isFalse() // timer A: 600 s
+            assertThat(engine.syncNow()).isFalse() // replaces A with timer B: 2 s
+            assertThat(delays).containsExactly(600_000L, 2_000L).inOrder()
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertThat(api.requests).hasSize(3)
+            advanceTimeBy(700_000) // timer A would have fired by now
+            runCurrent()
+            assertThat(api.requests).hasSize(3)
+        }
+
+    @Test
+    fun statusAndBackoffBelongToTheActiveAccount() =
+        runTest {
+            store.add("u1", purge(1))
+            val engine = engine()
+            assertThat(engine.syncNow()).isTrue()
+            assertThat(engine.status.value.lastSyncedAt).isNotNull()
+            var failures = 3
+            store.add("u1", purge(2))
+            store.add("u2", purge(3))
+            api.handler = { _, r -> if (failures-- > 0) throw ApiException.Temporary(503, null, null) else api.ok(r) }
+            engine.syncNow()
+            engine.syncNow()
+            sessions.save(Session("u2", "b@example.com", "tok2"))
+            engine.syncNow()
+            assertThat(delays.take(3)).containsExactly(1_000L, 2_000L, 1_000L).inOrder()
+            assertThat(engine.status.value.lastSyncedAt).isNull()
+        }
+
+    @Test
+    fun aLate401DoesNotClearANewSession() =
+        runTest {
+            store.add("u1", purge(1))
+            api.handler = { _, _ ->
+                sessions.save(Session("u1", "a@example.com", "tok-new"))
+                throw ApiException.Unauthorized(401, null)
+            }
+            engine().syncNow()
+            assertThat(sessions.session.value?.token).isEqualTo("tok-new")
         }
 }
