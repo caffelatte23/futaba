@@ -6,7 +6,7 @@ import org.junit.Test
 import java.lang.reflect.Proxy
 
 /** Just enough of SharedPreferences for string get/put/remove; unit tests have no Android framework. */
-private fun fakePrefs(
+internal fun fakePrefs(
     values: MutableMap<String, String> = mutableMapOf(),
     afterApply: () -> Unit = {},
 ): SharedPreferences {
@@ -63,6 +63,34 @@ class SessionStoreTest {
         store.clear()
         assertThat(store.session.value).isNull()
         assertThat(SessionStore(prefs).session.value).isNull()
+    }
+
+    @Test
+    fun clearIfOnlyClearsTheSessionItWasGiven() {
+        val store = SessionStore(fakePrefs())
+        val old = Session("u1", "a@example.com", "old")
+        val new = Session("u1", "a@example.com", "new")
+        store.save(old)
+        store.save(new)
+        store.clearIf(old)
+        assertThat(store.session.value).isEqualTo(new)
+        store.clearIf(new)
+        assertThat(store.session.value).isNull()
+    }
+
+    @Test
+    fun aConditionalClearRacingASaveNeverRemovesTheNewSession() {
+        val old = Session("u1", "a@example.com", "old")
+        val new = Session("u1", "a@example.com", "new")
+        repeat(300) {
+            val prefs = fakePrefs()
+            val store = SessionStore(prefs).also { it.save(old) }
+            val threads = listOf(Thread { store.clearIf(old) }, Thread { store.save(new) })
+            threads.forEach(Thread::start)
+            threads.forEach(Thread::join)
+            assertThat(store.session.value).isEqualTo(new)
+            assertThat(SessionStore(prefs).session.value).isEqualTo(new)
+        }
     }
 
     @Test

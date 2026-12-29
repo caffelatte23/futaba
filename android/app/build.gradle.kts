@@ -45,6 +45,9 @@ android {
     namespace = "io.github.caffelatte23.futaba"
     compileSdk = 37
 
+    // The exported schemas (1.json, 2.json) are what MigrationTestHelper creates old databases from.
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
+
     defaultConfig {
         applicationId = "io.github.caffelatte23.futaba"
         minSdk = 26
@@ -215,6 +218,8 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.truth)
+    // MigrationTestHelper for the Room migration test (the only way to open an old schema version).
+    androidTestImplementation(libs.room.testing)
 
     detektPlugins(libs.detekt.compose.rules)
 }

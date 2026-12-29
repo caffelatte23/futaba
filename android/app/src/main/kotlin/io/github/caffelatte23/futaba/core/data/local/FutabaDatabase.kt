@@ -1,5 +1,6 @@
 package io.github.caffelatte23.futaba.core.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -9,6 +10,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -41,6 +44,7 @@ data class LabelEntity(
 /**
  * One unsent change. [seq] is `AUTOINCREMENT`, so a number is never reused even after the table is emptied.
  * [payload] is the op JSON without its `seq`; [noteId] is set for note ops (counted by `pendingWrites`).
+ * [rejected] is set when the server refused the op: it stays here, is not sent again and is counted for the user.
  */
 @Entity(tableName = "outbox", indices = [Index("uid")])
 data class OutboxEntity(
@@ -48,6 +52,7 @@ data class OutboxEntity(
     val uid: String,
     val noteId: String?,
     val payload: String,
+    @ColumnInfo(defaultValue = "0") val rejected: Boolean = false,
 )
 
 /** [deviceId] is generated on first use; the app data being cleared starts a new device. */
@@ -68,7 +73,7 @@ interface FutabaDao {
     @Query("SELECT * FROM labels WHERE uid = :uid ORDER BY sortOrder, id")
     fun observeLabels(uid: String): Flow<List<LabelEntity>>
 
-    @Query("SELECT COUNT(DISTINCT noteId) FROM outbox WHERE uid = :uid")
+    @Query("SELECT COUNT(DISTINCT noteId) FROM outbox WHERE uid = :uid AND rejected = 0")
     fun observePendingNotes(uid: String): Flow<Int>
 
     @Query("SELECT * FROM notes WHERE uid = :uid")
@@ -107,7 +112,22 @@ interface FutabaDao {
     @Query("SELECT * FROM outbox WHERE uid = :uid ORDER BY seq")
     suspend fun outbox(uid: String): List<OutboxEntity>
 
-    @Query("DELETE FROM outbox WHERE uid = :uid AND seq <= :ackSeq")
+    @Query("SELECT * FROM outbox WHERE uid = :uid AND rejected = 0 ORDER BY seq LIMIT :limit")
+    suspend fun sendable(
+        uid: String,
+        limit: Int,
+    ): List<OutboxEntity>
+
+    @Query("UPDATE outbox SET rejected = 1 WHERE uid = :uid AND seq IN (:seqs)")
+    suspend fun markRejected(
+        uid: String,
+        seqs: List<Long>,
+    )
+
+    @Query("SELECT COUNT(*) FROM outbox WHERE uid = :uid AND rejected = 1")
+    suspend fun rejectedCount(uid: String): Int
+
+    @Query("DELETE FROM outbox WHERE uid = :uid AND rejected = 0 AND seq <= :ackSeq")
     suspend fun deleteOutboxUpTo(
         uid: String,
         ackSeq: Long,
@@ -120,10 +140,17 @@ interface FutabaDao {
     suspend fun insertSyncState(state: SyncStateEntity)
 }
 
+val MIGRATION_1_2 =
+    object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE outbox ADD COLUMN rejected INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
 // No fallbackToDestructiveMigration: it would drop unsent changes. Write a migration for every schema change.
 @Database(
     entities = [NoteEntity::class, LabelEntity::class, OutboxEntity::class, SyncStateEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class FutabaDatabase : RoomDatabase() {

@@ -33,15 +33,22 @@ class SessionStore(
             state.value = session
         }
 
-    fun clear() =
+    fun clear() = synchronized(lock) { clearLocked() }
+
+    /** Clears only while [session] is still the stored one, so a late 401 cannot sign out a newer sign-in. */
+    fun clearIf(session: Session) =
         synchronized(lock) {
-            prefs.edit {
-                remove(UID)
-                remove(EMAIL)
-                remove(TOKEN)
-            }
-            state.value = null
+            if (state.value == session) clearLocked()
         }
+
+    private fun clearLocked() {
+        prefs.edit {
+            remove(UID)
+            remove(EMAIL)
+            remove(TOKEN)
+        }
+        state.value = null
+    }
 
     private fun read(): Session? {
         val uid = prefs.getString(UID, null)
