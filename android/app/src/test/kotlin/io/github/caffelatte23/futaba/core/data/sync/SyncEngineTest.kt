@@ -4,15 +4,21 @@ import com.google.common.truth.Truth.assertThat
 import io.github.caffelatte23.futaba.core.data.Session
 import io.github.caffelatte23.futaba.core.data.SessionStore
 import io.github.caffelatte23.futaba.core.data.fakePrefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.Test
 import java.io.IOException
@@ -29,9 +35,10 @@ private class FakeStore : SyncStore {
     fun left(uid: String) = ops.filter { it.first == uid }.map { it.second.seq }
 
     var deviceIdCalls = 0
+    val deviceGates = mutableMapOf<Int, CompletableDeferred<Unit>>() // keyed by call number
 
     override suspend fun deviceId(uid: String): String {
-        deviceIdCalls++
+        deviceGates[++deviceIdCalls]?.await()
         return "dev-$uid"
     }
 
@@ -123,8 +130,8 @@ class SyncEngineTest {
     private val delays = mutableListOf<Long>()
     private val logs = mutableListOf<String>()
 
-    private fun TestScope.engine() =
-        SyncEngine(api, sessions, store, this, wait = {
+    private fun TestScope.engine(scope: CoroutineScope = backgroundScope) =
+        SyncEngine(api, sessions, store, scope, wait = {
             delays += it
             delay(it)
         }, log = { logs += it })
@@ -171,7 +178,7 @@ class SyncEngineTest {
             val engine = engine()
             assertThat(engine.syncNow()).isFalse()
             store.add("u1", purge(3))
-            advanceUntilIdle()
+            settle()
             assertThat(api.requests.map { r -> r.second.ops.map { it.seq } })
                 .containsExactly(listOf(1L, 2L), listOf(1L, 2L, 3L))
                 .inOrder()
@@ -202,9 +209,11 @@ class SyncEngineTest {
     fun onlyOneSyncRunsAtATime() =
         runTest {
             store.add("u1", purge(1))
-            val gates = listOf(CompletableDeferred<Unit>(), CompletableDeferred<Unit>())
+            val send = CompletableDeferred<Unit>()
+            val secondRun = CompletableDeferred<Unit>()
+            store.deviceGates[2] = secondRun
             api.handler = { n, r ->
-                gates[n - 1].await()
+                if (n == 1) send.await()
                 api.ok(r)
             }
             val engine = engine()
@@ -216,18 +225,17 @@ class SyncEngineTest {
             val now = async { engine.syncNow() }
             runCurrent()
             assertThat(now.isCompleted).isFalse()
-            gates[0].complete(Unit)
+            send.complete(Unit)
             runCurrent()
-            // The first run is still sending op 2; syncNow needs a run that starts after its call.
+            // The first run drained op 2; the follow-up run has started and waits in deviceId().
             assertThat(api.requests).hasSize(2)
+            assertThat(store.deviceIdCalls).isEqualTo(2)
             assertThat(now.isCompleted).isFalse()
-            gates[1].complete(Unit)
-            advanceUntilIdle()
+            secondRun.complete(Unit)
+            settle()
             assertThat(now.await()).isTrue()
             assertThat(api.maxRunning).isEqualTo(1)
-            // Three requests and one syncNow during the first run became exactly one follow-up run.
-            assertThat(store.deviceIdCalls).isEqualTo(2)
-            assertThat(api.requests).hasSize(2)
+            assertThat(store.deviceIdCalls).isEqualTo(2) // three requests and one syncNow became one follow-up run
         }
 
     @Test
@@ -238,7 +246,7 @@ class SyncEngineTest {
             api.handler = { _, r -> if (failures-- > 0) throw ApiException.Temporary(503, null, null) else api.ok(r) }
             val engine = engine()
             engine.syncNow()
-            advanceUntilIdle()
+            settle()
             assertThat(delays.take(9))
                 .containsExactly(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 64_000L, 128_000L, 256_000L)
                 .inOrder()
@@ -249,7 +257,7 @@ class SyncEngineTest {
             failures = 1
             api.handler = { _, r -> if (failures-- > 0) throw ApiException.Temporary(409, null, null) else api.ok(r) }
             engine.syncNow()
-            advanceUntilIdle()
+            settle()
             assertThat(delays).containsExactly(1_000L)
         }
 
@@ -266,7 +274,7 @@ class SyncEngineTest {
                 api.ok(r)
             }
             engine().syncNow()
-            advanceUntilIdle()
+            settle()
             assertThat(delays).containsExactly(600_000L)
         }
 
@@ -276,7 +284,7 @@ class SyncEngineTest {
             store.add("u1", purge(1))
             api.handler = { _, _ -> throw ApiException.Unauthorized(401, null) }
             assertThat(engine().syncNow()).isFalse()
-            advanceUntilIdle()
+            settle()
             assertThat(sessions.session.value).isNull()
             assertThat(store.left("u1")).containsExactly(1L)
             assertThat(delays).isEmpty()
@@ -308,7 +316,7 @@ class SyncEngineTest {
             api.handler = { _, _ -> throw ApiException.BadRequest(413, null) }
             val engine = engine()
             assertThat(engine.syncNow()).isFalse()
-            advanceUntilIdle()
+            settle()
             assertThat(api.requests).hasSize(1)
             assertThat(delays).isEmpty()
             assertThat(engine.status.value.stopped).isTrue()
@@ -446,4 +454,132 @@ class SyncEngineTest {
             engine().syncNow()
             assertThat(sessions.session.value?.token).isEqualTo("tok-new")
         }
+
+    @Test
+    fun anOpThatFitsTheServerLimitIsNotRejectedLocally() =
+        runTest {
+            // 499,500 quotes escape to 999,000 bytes: over the old 1 KB reserve, but the whole request is under 1 MB.
+            store.add("u1", create(1, "\"".repeat(499_500)))
+            assertThat(engine().syncNow()).isTrue()
+            assertThat(api.requests.map { r -> r.second.ops.map { it.seq } }).containsExactly(listOf(1L))
+            assertThat(store.rejected).isEmpty()
+            assertThat(Json.encodeToString(SyncRequest.serializer(), api.requests.single().second).toByteArray().size)
+                .isAtMost(1_000_000)
+        }
+
+    @Test
+    fun aCancelledTimerReachingItsCallbackCannotClearItsReplacement() =
+        runTest {
+            store.add("u1", purge(1))
+            val gateA = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var waits = 0
+            var calls = 0
+            api.handler = { _, r ->
+                when (++calls) {
+                    1 -> throw ApiException.Temporary(429, null, 600)
+                    2 -> throw ApiException.Temporary(503, null, null)
+                    else -> api.ok(r)
+                }
+            }
+            val engine =
+                SyncEngine(
+                    api,
+                    sessions,
+                    store,
+                    backgroundScope,
+                    wait = { ms ->
+                        if (++waits == 1) {
+                            // Timer A: cancellation reaches it, but it still gets to its callback later.
+                            try {
+                                gateA.await()
+                            } catch (_: CancellationException) {
+                                withContext(NonCancellable) { release.await() }
+                            }
+                        } else {
+                            delay(ms)
+                        }
+                    },
+                    log = { logs += it },
+                )
+            assertThat(engine.syncNow()).isFalse() // timer A
+            runCurrent()
+            assertThat(engine.syncNow()).isFalse() // cancels A, installs timer B (2 s)
+            release.complete(Unit)
+            runCurrent() // A reaches its callback after being replaced
+            assertThat(api.requests).hasSize(2)
+            engine.request()
+            runCurrent()
+            assertThat(api.requests).hasSize(2) // still held back by B
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertThat(api.requests).hasSize(3)
+        }
+
+    @Test
+    fun syncNowReturnsWhenTheScopeIsAlreadyCancelled() =
+        runTest {
+            val dead = CoroutineScope(StandardTestDispatcher(testScheduler) + Job().apply { cancel() })
+            val engine = engine(dead)
+            assertThat(withTimeout(1_000) { engine.syncNow() }).isFalse()
+            assertThat(withTimeout(1_000) { engine.syncNow() }).isFalse()
+        }
+
+    @Test
+    fun cancellingTheScopeDuringARunResolvesTheWaiters() =
+        runTest {
+            store.add("u1", purge(1))
+            val gate = CompletableDeferred<Unit>()
+            api.handler = { _, r ->
+                gate.await()
+                api.ok(r)
+            }
+            val job = Job()
+            val engine = engine(CoroutineScope(StandardTestDispatcher(testScheduler) + job))
+            val waiter = async { engine.syncNow() }
+            runCurrent()
+            job.cancel()
+            runCurrent()
+            assertThat(withTimeout(1_000) { waiter.await() }).isFalse()
+        }
+
+    @Test
+    fun statusIsClearedWhenTheSessionChanges() =
+        runTest {
+            store.add("u1", purge(1))
+            val engine = engine()
+            assertThat(engine.syncNow()).isTrue()
+            assertThat(engine.status.value.lastSyncedAt).isNotNull()
+            sessions.save(Session("u2", "b@example.com", "tok2"))
+            runCurrent()
+            assertThat(engine.status.value).isEqualTo(SyncStatus(null, 0))
+        }
+
+    @Test
+    fun aResponseForThePreviousAccountDoesNotPublishStatus() =
+        runTest {
+            store.add("u1", purge(1))
+            api.rejectSeqs += 1
+            val gate = CompletableDeferred<Unit>()
+            api.handler = { _, r ->
+                gate.await()
+                api.ok(r)
+            }
+            val engine = engine()
+            val sync = async { engine.syncNow() }
+            runCurrent()
+            sessions.save(Session("u2", "b@example.com", "tok2"))
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            sync.await()
+            assertThat(engine.status.value).isEqualTo(SyncStatus(null, 0))
+        }
+}
+
+// Engine tasks run in backgroundScope, which advanceUntilIdle ignores: move virtual time past every backoff.
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun TestScope.settle() {
+    advanceTimeBy(10_000_000)
+    runCurrent()
 }
