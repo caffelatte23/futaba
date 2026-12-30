@@ -7,23 +7,30 @@ import { databaseId, localId } from '../settings.ts';
 
 test('only local configuration may fall back to the local database', () => {
   assert.equal(databaseId('development', undefined), localId);
-  assert.throws(() => databaseId('production', undefined), /D1_DATABASE_ID/);
-  assert.throws(() => databaseId('production', localId), /D1_DATABASE_ID/);
+  assert.throws(() => databaseId('production', undefined), /FUTABA_D1_ID/);
+  assert.throws(() => databaseId('production', localId), /FUTABA_D1_ID/);
 });
 
 for (const [mode, worker] of [['development', 'futaba-dev'], ['production', 'futaba']] as const) {
-  test(mode + ' validates both IDs before migration', () => {
-    const calls: string[][] = [];
-    const cf = (args: string[]) => { calls.push(args); };
-    for (const id of [undefined, ' ', localId, 'shared']) {
-      assert.throws(() => run(['deploy', mode], cf, {}, (target) => ({
-        D1_DATABASE_ID: target === mode ? id : 'shared',
-      })), /D1_DATABASE_ID/);
-    }
-    assert.deepEqual(calls, []);
-    run(['deploy', mode], cf, {}, (target) => target === mode ? { D1_DATABASE_ID: 'target' } : {});
-    assert.deepEqual(calls, [['d1', 'migrations', 'apply', 'target'], ['deploy', '--mode', mode]]);
-  });
+  for (const exists of [true, false]) {
+    test(mode + (exists ? ' reuses the exact match' : ' creates the missing database'), () => {
+      const calls: string[][] = [];
+      const db = { name: worker, uuid: 'target' };
+      const other = { name: mode === 'production' ? 'futaba-dev' : 'futaba', uuid: 'other' };
+      run(['deploy', mode], (args, env) => {
+        calls.push(args);
+        if (args[1] === 'list') return JSON.stringify(exists ? [other, db] : [other]);
+        if (args[1] === 'create') return JSON.stringify(db);
+        if (args[0] === 'deploy') assert.equal(env.FUTABA_D1_ID, db.uuid);
+      }, {});
+      assert.deepEqual(calls, [
+        ['d1', 'list', '--name', worker],
+        ...(exists ? [] : [['d1', 'create', '--name', worker]]),
+        ['d1', 'migrations', 'apply', db.uuid],
+        ['deploy', '--mode', mode],
+      ]);
+    });
+  }
 
   test(mode + ' sends the secret only on stdin', () => {
     const calls: unknown[] = [];
@@ -41,7 +48,8 @@ for (const [mode, worker] of [['development', 'futaba-dev'], ['production', 'fut
     const env = { FUTABA_ALLOWED_EMAILS: 'dummy@example.invalid', FUTABA_EXTRA: 'excluded', PATH: 'keep' };
     let file = '';
     const deploy = () => run(['deploy', mode], (args, childEnv) => {
-      assert.deepEqual(childEnv, { PATH: 'keep' });
+      assert.deepEqual(childEnv, args[0] === 'deploy' ? { PATH: 'keep', FUTABA_D1_ID: 'target' } : { PATH: 'keep' });
+      if (args[1] === 'list') return JSON.stringify([{ name: worker, uuid: 'target' }]);
       if (args[0] === 'd1') {
         assert.deepEqual(args, ['d1', 'migrations', 'apply', 'target']);
         return;
@@ -55,10 +63,33 @@ for (const [mode, worker] of [['development', 'futaba-dev'], ['production', 'fut
       assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ALLOWED_EMAILS: env.FUTABA_ALLOWED_EMAILS });
       if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
       if (mode === 'production') throw new Error('deploy failed');
-    }, env, (target) => target === mode ? { D1_DATABASE_ID: 'target' } : {});
+    }, env);
     if (mode === 'production') assert.throws(deploy, /deploy failed/);
     else deploy();
     assert.ok(file);
     assert.ok(!existsSync(dirname(file)));
   });
 }
+
+test('failed or invalid list stops before creation', () => {
+  for (const output of [undefined, 'invalid', '{}', '[{}]', '[{"name":"futaba-dev"}]']) {
+    const calls: string[][] = [];
+    assert.throws(() => run(['deploy', 'development'], (args) => {
+      calls.push(args);
+      if (!output) throw new Error('list failed');
+      return output;
+    }, {}));
+    assert.deepEqual(calls, [['d1', 'list', '--name', 'futaba-dev']]);
+  }
+});
+
+test('local commands ignore inherited deployment bindings', () => {
+  const calls: string[][] = [];
+  for (const command of ['db:local', 'dev']) {
+    run([command], (args, env) => {
+      assert.deepEqual(env, {});
+      calls.push(args);
+    }, { FUTABA_D1_ID: 'stale' });
+  }
+  assert.deepEqual(calls, [['d1', 'migrations', 'apply', localId, '--local'], ['dev']]);
+});
