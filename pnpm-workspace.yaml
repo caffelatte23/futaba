@@ -5,3 +5,8 @@ allowBuilds:
   protobufjs: false
   esbuild: false
   workerd: false
+
+# 既知の脆弱性がある版を避ける。元のパッケージが直った版を使うようになったら消す
+overrides:
+  '@firebase/firestore>@grpc/grpc-js': ^1.13.7
+  htmlparser2>domutils: ^4.1.0
