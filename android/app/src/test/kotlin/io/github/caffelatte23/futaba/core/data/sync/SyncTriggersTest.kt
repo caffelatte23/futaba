@@ -92,10 +92,18 @@ class SyncTriggersTest {
     fun nothingRunsWithoutATrigger() =
         runTest {
             val rig = Rig(this)
-            val before = rig.requests
+            assertThat(rig.requests).isEqualTo(0)
             advanceTimeBy(24 * 60 * 60 * 1_000L)
             advanceUntilIdle()
-            assertThat(rig.requests).isEqualTo(before)
+            assertThat(rig.requests).isEqualTo(0)
             assertThat(rig.scheduled).isEqualTo(0)
+        }
+
+    @Test
+    fun startingInBackgroundWithPendingSchedulesNothing() =
+        runTest {
+            val rig = Rig(this, pending = true)
+            assertThat(rig.scheduled).isEqualTo(0)
+            assertThat(rig.requests).isEqualTo(0)
         }
 }

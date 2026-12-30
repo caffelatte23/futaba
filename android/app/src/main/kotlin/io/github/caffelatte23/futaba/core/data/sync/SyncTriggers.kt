@@ -39,12 +39,14 @@ class SyncTriggers(
                 .collect { request() }
         }
         scope.launch {
+            var wasForeground = false // starting in the background is not leaving
             foreground.distinctUntilChanged().collect { visible ->
                 if (visible) {
                     request()
-                } else if (hasPending()) {
+                } else if (wasForeground && hasPending()) {
                     scheduleWork()
                 }
+                wasForeground = visible
             }
         }
     }
