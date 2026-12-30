@@ -16,6 +16,9 @@ import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.time.Instant
 
+/** How a run ended: [Retry] is worth another attempt; [Terminal] (no session, rejected session, bug) is not. */
+enum class SyncOutcome { Sent, Retry, Terminal }
+
 /** [rejected] counts ops that stay unsent (refused by the server or too big for any request). */
 data class SyncStatus(
     val lastSyncedAt: Instant?,
@@ -82,8 +85,9 @@ class SyncEngine(
     private val lock = Any()
     private var running = false
     private var again = false // an automatic request arrived: one follow-up run
-    private var explicit: CompletableDeferred<Boolean>? = null // syncNow callers waiting for the next run
+    private var explicit: CompletableDeferred<SyncOutcome>? = null // syncNow callers waiting for the next run
     private var loopJob: Job? = null
+    private var terminal = false // the last run failed for a reason retrying cannot change; the loop reads it at once
     private var retry: Job? = null // the only retry timer
     private var retryUid: String? = null
     private var backoffMs = 0L
@@ -126,11 +130,14 @@ class SyncEngine(
         }
 
     /** Suspends until a run that started after this call has finished; true when it sent everything. */
+    suspend fun syncNow(): Boolean = syncNowOutcome() == SyncOutcome.Sent
+
+    /** Like [syncNow], but says why a run failed, as seen by the run that answered this call. */
     @Suppress("RedundantSuspendModifier") // detekt misses the await() suspension
-    suspend fun syncNow(): Boolean {
+    suspend fun syncNowOutcome(): SyncOutcome {
         val done =
             synchronized(lock) {
-                val d = explicit ?: CompletableDeferred<Boolean>().also { explicit = it }
+                val d = explicit ?: CompletableDeferred<SyncOutcome>().also { explicit = it }
                 kick()
                 d
             }
@@ -149,7 +156,7 @@ class SyncEngine(
                 if (loopJob === job) {
                     loopJob = null
                     running = false
-                    explicit?.complete(false)
+                    explicit?.complete(SyncOutcome.Retry)
                     explicit = null
                 }
             }
@@ -180,20 +187,33 @@ class SyncEngine(
             if (!go) return
             try {
                 val ok = runOnce()
-                waiters?.complete(ok)
+                val outcome =
+                    if (ok) {
+                        SyncOutcome.Sent
+                    } else if (terminal) {
+                        SyncOutcome.Terminal
+                    } else {
+                        SyncOutcome.Retry
+                    }
+                waiters?.complete(outcome)
             } catch (e: CancellationException) {
-                waiters?.complete(false)
+                waiters?.complete(SyncOutcome.Retry)
                 throw e
             } catch (e: Exception) {
                 log("sync failed: ${e::class.simpleName}")
-                waiters?.complete(false)
+                waiters?.complete(SyncOutcome.Retry)
             }
         }
     }
 
     @Suppress("ReturnCount", "CyclomaticComplexMethod", "LongMethod", "LoopWithTooManyJumpStatements")
     private suspend fun runOnce(): Boolean {
-        val uid = sessions.session.value?.uid ?: return false
+        terminal = false
+        val uid =
+            sessions.session.value?.uid ?: run {
+                terminal = true
+                return false
+            }
         synchronized(lock) {
             if (uid != owner) reset(uid)
         }
@@ -285,6 +305,7 @@ class SyncEngine(
         } catch (e: ApiException.Unauthorized) {
             log("sync: session rejected (${e.status})")
             sessions.clearIf(session)
+            terminal = true
             null
         } catch (e: ApiException.Temporary) {
             backOff(uid, e.retryAfterSeconds)
@@ -293,6 +314,7 @@ class SyncEngine(
             // 400/413/403 for a whole request means a bug, not a state to retry: stop, tell the user.
             log("sync: stopped on permanent error ${e.status} ${e.code.orEmpty()}")
             publish(uid) { it.copy(stopped = true) }
+            terminal = true
             null
         } catch (e: IOException) {
             log("sync: network error ${e::class.simpleName}")
