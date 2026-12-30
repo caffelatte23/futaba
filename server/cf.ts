@@ -11,7 +11,7 @@ function cf(args: string[], env: NodeJS.ProcessEnv, input?: string): string | vo
     input,
     encoding: 'utf8',
     stdio: input !== undefined ? ['pipe', 'ignore', 'ignore']
-      : remoteD1 ? ['ignore', 'pipe', 'ignore']
+      : remoteD1 ? ['ignore', 'pipe', args[1] === 'migrations' && args[2] === 'apply' ? 'inherit' : 'ignore']
       : args[0] === 'deploy' ? 'ignore' : 'inherit',
   });
   if (result.error) throw result.error;

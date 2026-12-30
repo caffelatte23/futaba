@@ -83,6 +83,25 @@ test('failed or invalid list stops before creation', () => {
   }
 });
 
+const target = { name: 'futaba-dev', uuid: 'target' };
+for (const [reason, list, created, error] of [
+  ['ambiguous exact matches', [target, { ...target, uuid: 'other' }], undefined, /Ambiguous D1 name/],
+  ['wrong name from create', [], { ...target, name: 'futaba' }, /Invalid D1 binding/],
+  ['local uuid', [{ ...target, uuid: localId }], undefined, /Invalid D1 binding/],
+] as const) {
+  test('deploy stops before migrations on ' + reason, () => {
+    const calls: string[][] = [];
+    assert.throws(() => run(['deploy', 'development'], (args) => {
+      calls.push(args);
+      return JSON.stringify(args[1] === 'list' ? list : created);
+    }, {}), error);
+    assert.deepEqual(calls, [
+      ['d1', 'list', '--name', target.name],
+      ...(created ? [['d1', 'create', '--name', target.name]] : []),
+    ]);
+  });
+}
+
 test('local commands ignore inherited deployment bindings', () => {
   const calls: string[][] = [];
   for (const command of ['db:local', 'dev']) {
