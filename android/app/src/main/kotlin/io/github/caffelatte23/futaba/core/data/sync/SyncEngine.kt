@@ -1,6 +1,7 @@
 package io.github.caffelatte23.futaba.core.data.sync
 
 import android.util.Log
+import io.github.caffelatte23.futaba.core.data.Session
 import io.github.caffelatte23.futaba.core.data.SessionStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -14,6 +15,9 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.time.Instant
+
+/** How a run ended: [Retry] is worth another attempt; [Terminal] (no session, rejected session, bug) is not. */
+enum class SyncOutcome { Sent, Retry, Terminal }
 
 /** [rejected] counts ops that stay unsent (refused by the server or too big for any request). */
 data class SyncStatus(
@@ -63,11 +67,13 @@ internal fun takeBatch(
 }
 
 /**
- * Sends the outbox of the signed-in user to `/v1/sync` (pull comes later). One run at a time; requests that arrive
+ * Sends the outbox of the signed-in user to `/v1/sync`, then pulls the server's changes into Room. One run at a
+ * time; requests that arrive
  * during a run collapse into a single follow-up run. A temporary failure retries after 1 s, doubling to 5 min, and
  * automatic requests wait for that retry; [syncNow] is explicit and does not. Ops are never renumbered: a lost
  * response resends the same seqs and the server dedupes them.
  */
+@Suppress("TooManyFunctions") // one run loop: push, pull, retry timer and status share the lock
 class SyncEngine(
     private val api: FutabaApi,
     private val sessions: SessionStore,
@@ -79,8 +85,9 @@ class SyncEngine(
     private val lock = Any()
     private var running = false
     private var again = false // an automatic request arrived: one follow-up run
-    private var explicit: CompletableDeferred<Boolean>? = null // syncNow callers waiting for the next run
+    private var explicit: CompletableDeferred<SyncOutcome>? = null // syncNow callers waiting for the next run
     private var loopJob: Job? = null
+    private var terminal = false // the last run failed for a reason retrying cannot change; the loop reads it at once
     private var retry: Job? = null // the only retry timer
     private var retryUid: String? = null
     private var backoffMs = 0L
@@ -101,6 +108,9 @@ class SyncEngine(
     private fun reset(uid: String?) {
         owner = uid
         backoffMs = 0 // a new account does not inherit the previous one's delay
+        retry?.cancel() // nor the previous one's retry timer
+        retry = null
+        retryUid = null
         state.value = SyncStatus(null, 0)
     }
 
@@ -120,11 +130,14 @@ class SyncEngine(
         }
 
     /** Suspends until a run that started after this call has finished; true when it sent everything. */
+    suspend fun syncNow(): Boolean = syncNowOutcome() == SyncOutcome.Sent
+
+    /** Like [syncNow], but says why a run failed, as seen by the run that answered this call. */
     @Suppress("RedundantSuspendModifier") // detekt misses the await() suspension
-    suspend fun syncNow(): Boolean {
+    suspend fun syncNowOutcome(): SyncOutcome {
         val done =
             synchronized(lock) {
-                val d = explicit ?: CompletableDeferred<Boolean>().also { explicit = it }
+                val d = explicit ?: CompletableDeferred<SyncOutcome>().also { explicit = it }
                 kick()
                 d
             }
@@ -143,7 +156,7 @@ class SyncEngine(
                 if (loopJob === job) {
                     loopJob = null
                     running = false
-                    explicit?.complete(false)
+                    explicit?.complete(SyncOutcome.Retry)
                     explicit = null
                 }
             }
@@ -174,20 +187,33 @@ class SyncEngine(
             if (!go) return
             try {
                 val ok = runOnce()
-                waiters?.complete(ok)
+                val outcome =
+                    if (ok) {
+                        SyncOutcome.Sent
+                    } else if (terminal) {
+                        SyncOutcome.Terminal
+                    } else {
+                        SyncOutcome.Retry
+                    }
+                waiters?.complete(outcome)
             } catch (e: CancellationException) {
-                waiters?.complete(false)
+                waiters?.complete(SyncOutcome.Retry)
                 throw e
             } catch (e: Exception) {
                 log("sync failed: ${e::class.simpleName}")
-                waiters?.complete(false)
+                waiters?.complete(SyncOutcome.Retry)
             }
         }
     }
 
     @Suppress("ReturnCount", "CyclomaticComplexMethod", "LongMethod", "LoopWithTooManyJumpStatements")
     private suspend fun runOnce(): Boolean {
-        val uid = sessions.session.value?.uid ?: return false
+        terminal = false
+        val uid =
+            sessions.session.value?.uid ?: run {
+                terminal = true
+                return false
+            }
         synchronized(lock) {
             if (uid != owner) reset(uid)
         }
@@ -209,24 +235,7 @@ class SyncEngine(
             }
             val batch = takeBatch(sendable, envelope)
             if (batch.isEmpty()) break
-            val response =
-                try {
-                    api.sync(session.token, SyncRequest(deviceId, null, null, batch))
-                } catch (e: ApiException.Unauthorized) {
-                    log("sync: session rejected (${e.status})")
-                    sessions.clearIf(session)
-                    return false
-                } catch (e: ApiException.Temporary) {
-                    return backOff(uid, e.retryAfterSeconds)
-                } catch (e: ApiException) {
-                    // 400/413/403 for a whole request means a bug, not a state to retry: stop, tell the user.
-                    log("sync: stopped on permanent error ${e.status} ${e.code.orEmpty()}")
-                    publish(uid) { it.copy(stopped = true) }
-                    return false
-                } catch (e: IOException) {
-                    log("sync: network error ${e::class.simpleName}")
-                    return backOff(uid, null)
-                }
+            val response = send(uid, session, SyncRequest(deviceId, null, null, batch)) ?: return false
             val sent = batch.map { it.seq }.toSet()
             val rejected = response.rejected.map { it.seq }.filter { it in sent }
             store.acknowledge(uid, response.ackSeq, rejected)
@@ -240,19 +249,89 @@ class SyncEngine(
                 return false
             }
         }
-        backoffMs = 0
+        if (!pull(uid, deviceId)) return false
+        synchronized(lock) { if (owner == uid) backoffMs = 0 }
         val count = store.rejectedCount(uid)
         publish(uid) { SyncStatus(Instant.now(), count) }
         return true
     }
 
+    /**
+     * Receives the server's changes page by page. A page is applied only while [uid] is still signed in; a full
+     * resync (`full`, which also covers a first pull) removes nothing until its last page and invalidates the stored
+     * cursor with its first page, so an interrupted one restarts from zero. False when anything stopped the pull.
+     */
+    @Suppress("ReturnCount")
+    private suspend fun pull(
+        uid: String,
+        deviceId: String,
+    ): Boolean {
+        val cursor = store.cursor(uid)
+        var since = cursor.since ?: 0 // null would mean "from now": the server then sends nothing
+        var epoch = cursor.epoch
+        var full = false
+        val seen = SeenIds()
+        while (true) {
+            val session = sessions.session.value?.takeIf { it.uid == uid } ?: return false
+            val page = send(uid, session, SyncRequest(deviceId, epoch, since, emptyList())) ?: return false
+            // The response may have arrived after a sign-out or account switch: drop it.
+            if (sessions.session.value?.uid != uid) return false
+            if (page.full) {
+                full = true
+                seen.clear()
+                since = 0 // a full snapshot numbers its revisions from zero, whatever cursor was asked with
+            }
+            if (full) seen.add(page)
+            val last = !page.more
+            store.applyPage(uid, page, advance = !full || last, sweep = seen.takeIf { full && last }, restart = full)
+            if (last) return true
+            if (page.rev <= since) {
+                log("sync: pull made no progress")
+                return false
+            }
+            since = page.rev
+            epoch = page.epoch
+        }
+    }
+
+    /** One request; null (after recording why) when the run must end. */
+    private suspend fun send(
+        uid: String,
+        session: Session,
+        request: SyncRequest,
+    ): SyncResponse? =
+        try {
+            api.sync(session.token, request)
+        } catch (e: ApiException.Unauthorized) {
+            log("sync: session rejected (${e.status})")
+            sessions.clearIf(session)
+            terminal = true
+            null
+        } catch (e: ApiException.Temporary) {
+            backOff(uid, e.retryAfterSeconds)
+            null
+        } catch (e: ApiException) {
+            // 400/413/403 for a whole request means a bug, not a state to retry: stop, tell the user.
+            log("sync: stopped on permanent error ${e.status} ${e.code.orEmpty()}")
+            publish(uid) { it.copy(stopped = true) }
+            terminal = true
+            null
+        } catch (e: IOException) {
+            log("sync: network error ${e::class.simpleName}")
+            backOff(uid, null)
+            null
+        }
+
     private fun backOff(
         uid: String,
         retryAfterSeconds: Long?,
     ): Boolean {
-        backoffMs = if (backoffMs == 0L) FIRST_BACKOFF_MS else minOf(backoffMs * 2, MAX_BACKOFF_MS)
-        val delayMs = maxOf(backoffMs, (retryAfterSeconds ?: 0) * MS_PER_SECOND)
         synchronized(lock) {
+            // A late failure of an account that is no longer the active one starts no timer.
+            if (owner != uid || sessions.session.value?.uid != uid) return false
+            val next = if (backoffMs == 0L) FIRST_BACKOFF_MS else minOf(backoffMs * 2, MAX_BACKOFF_MS)
+            backoffMs = next
+            val delayMs = maxOf(next, (retryAfterSeconds ?: 0) * MS_PER_SECOND)
             retry?.cancel()
             // LAZY: [retry] must be set before the body can run, or an immediate dispatcher would leave it stale.
             lateinit var timer: Job
@@ -261,7 +340,7 @@ class SyncEngine(
                     wait(delayMs)
                     // A timer that was replaced or cancelled may still get here: only the owner may act.
                     synchronized(lock) {
-                        if (retry === timer) {
+                        if (retry === timer && sessions.session.value?.uid == uid) {
                             retry = null
                             again = true
                             kick()

@@ -88,6 +88,19 @@ interface FutabaDao {
     @Query("SELECT * FROM labels WHERE uid = :uid")
     suspend fun labels(uid: String): List<LabelEntity>
 
+    @Query("SELECT id FROM notes WHERE uid = :uid")
+    suspend fun noteIds(uid: String): List<String>
+
+    @Query("SELECT id FROM labels WHERE uid = :uid")
+    suspend fun labelIds(uid: String): List<String>
+
+    @Query("UPDATE sync_state SET since = :since, epoch = :epoch WHERE uid = :uid")
+    suspend fun setCursor(
+        uid: String,
+        since: Long?,
+        epoch: String?,
+    )
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNotes(notes: List<NoteEntity>)
 
