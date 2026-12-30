@@ -11,16 +11,18 @@ buildscript {
             "org.bouncycastle:bcutil-jdk18on" to "1.85",
             "org.jdom:jdom2" to "2.0.6.1",
         )
-    val usePatched by extra(
+    val usePatched =
         Action<DependencyResolveDetails> {
             patched["${requested.group}:${requested.name}"]?.let { version ->
                 // guava also ships in the app, so keep the flavor that was asked for (-jre or -android)
                 val flavor = requested.version?.takeIf { requested.name == "guava" }?.substringAfterLast('-')
                 useVersion(listOfNotNull(version, flavor).joinToString("-"))
             }
-        },
-    )
+        }
     configurations.classpath { resolutionStrategy.eachDependency(usePatched) }
+    subprojects {
+        configurations.configureEach { resolutionStrategy.eachDependency(usePatched) }
+    }
 }
 
 plugins {
@@ -32,11 +34,6 @@ plugins {
     alias(libs.plugins.google.services) apply false
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.spotless)
-}
-
-val usePatched: Action<DependencyResolveDetails> by extra
-subprojects {
-    configurations.configureEach { resolutionStrategy.eachDependency(usePatched) }
 }
 
 spotless {
