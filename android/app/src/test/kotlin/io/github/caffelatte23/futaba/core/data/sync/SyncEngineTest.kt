@@ -874,3 +874,52 @@ private fun TestScope.settle() {
     advanceTimeBy(10_000_000)
     runCurrent()
 }
+
+class SyncEngineOutcomeTest {
+    private val store = FakeStore()
+    private val api = FakeApi()
+    private val sessions = SessionStore(fakePrefs()).also { it.save(Session("u1", "a@example.com", "tok1")) }
+
+    private fun TestScope.outcomeEngine() = SyncEngine(api, sessions, store, backgroundScope, log = {})
+
+    @Test
+    fun sentEverythingIsSent() = runTest { assertThat(outcomeEngine().syncNowOutcome()).isEqualTo(SyncOutcome.Sent) }
+
+    @Test
+    fun noSessionIsTerminal() =
+        runTest {
+            sessions.clearIf(sessions.session.value!!)
+            assertThat(outcomeEngine().syncNowOutcome()).isEqualTo(SyncOutcome.Terminal)
+        }
+
+    @Test
+    fun rejectedSessionIsTerminal() =
+        runTest {
+            store.add("u1", purge(1))
+            api.handler = { _, _ -> throw ApiException.Unauthorized(401, null) }
+            assertThat(outcomeEngine().syncNowOutcome()).isEqualTo(SyncOutcome.Terminal)
+        }
+
+    @Test
+    fun temporaryFailureIsRetry() =
+        runTest {
+            store.add("u1", purge(1))
+            api.handler = { _, _ -> throw ApiException.Temporary(503, null, null) }
+            assertThat(outcomeEngine().syncNowOutcome()).isEqualTo(SyncOutcome.Retry)
+        }
+
+    @Test
+    fun permanentFailureStaysTerminalWhenAQueuedSyncRunsRightAfter() =
+        runTest {
+            store.add("u1", purge(1))
+            val engine = outcomeEngine()
+            api.handler = { n, r ->
+                if (n == 1) {
+                    engine.request() // queued while this run is in flight: it starts as soon as this run ends
+                    throw ApiException.BadRequest(413, null)
+                }
+                api.ok(r)
+            }
+            assertThat(engine.syncNowOutcome()).isEqualTo(SyncOutcome.Terminal)
+        }
+}
