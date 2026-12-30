@@ -31,13 +31,15 @@ interface SyncStore {
     /**
      * One transaction: the page's rows replace the local ones with the unsent ops of [uid] applied on top, then the
      * cursor moves to the page's `rev`/`epoch` when [advance]. A non-null [sweep] (the last page of a full resync)
-     * also removes the rows it does not contain that no unsent op touches.
+     * also removes the rows it does not contain that no unsent op touches. [restart] (the first pages of a full resync,
+     * which do not advance) invalidates the stored cursor, so an interrupted resync starts over from zero.
      */
     suspend fun applyPage(
         uid: String,
         page: SyncResponse,
         advance: Boolean,
         sweep: SeenIds?,
+        restart: Boolean = false,
     )
 }
 
@@ -70,6 +72,7 @@ class RoomSyncStore(
         page: SyncResponse,
         advance: Boolean,
         sweep: SeenIds?,
+        restart: Boolean,
     ) = db.withTransaction {
         val dao = db.dao()
         // Read inside the transaction: a user write is either before it (its op is pending here) or after it.
@@ -91,7 +94,11 @@ class RoomSyncStore(
                 .chunked(SQL_CHUNK)
                 .forEach { dao.deleteLabels(uid, it) }
         }
-        if (advance) dao.setCursor(uid, page.rev, page.epoch)
+        if (advance) {
+            dao.setCursor(uid, page.rev, page.epoch)
+        } else if (restart) {
+            dao.setCursor(uid, null, null)
+        }
     }
 
     private fun SyncOp.isNoteOp() = this is SyncOp.NoteCreate || this is SyncOp.NotePatch || this is SyncOp.NotePurge

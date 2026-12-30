@@ -97,8 +97,8 @@ interface FutabaDao {
     @Query("UPDATE sync_state SET since = :since, epoch = :epoch WHERE uid = :uid")
     suspend fun setCursor(
         uid: String,
-        since: Long,
-        epoch: String,
+        since: Long?,
+        epoch: String?,
     )
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

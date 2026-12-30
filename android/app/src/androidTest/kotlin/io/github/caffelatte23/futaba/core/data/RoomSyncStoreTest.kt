@@ -147,6 +147,13 @@ class RoomSyncStoreTest {
     }
 
     @Test
+    fun restartInvalidatesTheCursorWithoutAdvancing() {
+        apply(page(7, epoch = "e2"))
+        runBlocking { store.applyPage("u1", page(9), advance = false, sweep = null, restart = true) }
+        assertThat(runBlocking { store.cursor("u1") }).isEqualTo(SyncCursor(null, null))
+    }
+
+    @Test
     fun fullResyncRemovesOnlyRowsWithoutPendingOps() {
         runBlocking {
             db.dao().upsertNotes(listOf(row("u1", "kept", "k"), row("u1", "sent", "s"), row("u1", "gone", "g")))

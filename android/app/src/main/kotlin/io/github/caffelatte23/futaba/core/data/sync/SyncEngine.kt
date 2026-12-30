@@ -104,6 +104,9 @@ class SyncEngine(
     private fun reset(uid: String?) {
         owner = uid
         backoffMs = 0 // a new account does not inherit the previous one's delay
+        retry?.cancel() // nor the previous one's retry timer
+        retry = null
+        retryUid = null
         state.value = SyncStatus(null, 0)
     }
 
@@ -235,8 +238,8 @@ class SyncEngine(
 
     /**
      * Receives the server's changes page by page. A page is applied only while [uid] is still signed in; a full
-     * resync (`full`, which also covers a first pull) keeps the old cursor and removes nothing until its last page,
-     * so an interrupted one is simply redone. False when anything stopped the pull.
+     * resync (`full`, which also covers a first pull) removes nothing until its last page and invalidates the stored
+     * cursor with its first page, so an interrupted one restarts from zero. False when anything stopped the pull.
      */
     @Suppress("ReturnCount")
     private suspend fun pull(
@@ -256,10 +259,11 @@ class SyncEngine(
             if (page.full) {
                 full = true
                 seen.clear()
+                since = 0 // a full snapshot numbers its revisions from zero, whatever cursor was asked with
             }
             if (full) seen.add(page)
             val last = !page.more
-            store.applyPage(uid, page, advance = !full || last, sweep = seen.takeIf { full && last })
+            store.applyPage(uid, page, advance = !full || last, sweep = seen.takeIf { full && last }, restart = full)
             if (last) return true
             if (page.rev <= since) {
                 log("sync: pull made no progress")
@@ -301,10 +305,10 @@ class SyncEngine(
         retryAfterSeconds: Long?,
     ): Boolean {
         synchronized(lock) {
-            // The delay belongs to the account that owns the status; a late failure of another one starts fresh.
-            val previous = if (owner == uid) backoffMs else 0L
-            val next = if (previous == 0L) FIRST_BACKOFF_MS else minOf(previous * 2, MAX_BACKOFF_MS)
-            if (owner == uid) backoffMs = next
+            // A late failure of an account that is no longer the active one starts no timer.
+            if (owner != uid || sessions.session.value?.uid != uid) return false
+            val next = if (backoffMs == 0L) FIRST_BACKOFF_MS else minOf(backoffMs * 2, MAX_BACKOFF_MS)
+            backoffMs = next
             val delayMs = maxOf(next, (retryAfterSeconds ?: 0) * MS_PER_SECOND)
             retry?.cancel()
             // LAZY: [retry] must be set before the body can run, or an immediate dispatcher would leave it stale.
@@ -314,7 +318,7 @@ class SyncEngine(
                     wait(delayMs)
                     // A timer that was replaced or cancelled may still get here: only the owner may act.
                     synchronized(lock) {
-                        if (retry === timer) {
+                        if (retry === timer && sessions.session.value?.uid == uid) {
                             retry = null
                             again = true
                             kick()
