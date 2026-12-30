@@ -4,11 +4,20 @@ import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import io.github.caffelatte23.futaba.core.data.local.FutabaDatabase
+import io.github.caffelatte23.futaba.core.data.local.NoteEntity
 import io.github.caffelatte23.futaba.core.data.local.OutboxEntity
 import io.github.caffelatte23.futaba.core.data.local.toOutbox
 import io.github.caffelatte23.futaba.core.data.sync.RoomSyncStore
+import io.github.caffelatte23.futaba.core.data.sync.SeenIds
+import io.github.caffelatte23.futaba.core.data.sync.SyncCursor
+import io.github.caffelatte23.futaba.core.data.sync.SyncLabel
+import io.github.caffelatte23.futaba.core.data.sync.SyncNote
 import io.github.caffelatte23.futaba.core.data.sync.SyncOp
+import io.github.caffelatte23.futaba.core.data.sync.SyncResponse
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -70,6 +79,110 @@ class RoomSyncStoreTest {
         // A later ack past the rejected op still keeps it.
         runBlocking { store.acknowledge("u1", seqs[3], emptyList()) }
         assertThat(runBlocking { db.dao().outbox("u1").map { it.seq } }).containsExactly(seqs[1])
+    }
+
+    private fun page(
+        rev: Long,
+        notes: List<SyncNote> = emptyList(),
+        labels: List<SyncLabel> = emptyList(),
+        epoch: String = "e",
+    ) = SyncResponse(false, 0, emptyList(), epoch, rev, false, notes, labels)
+
+    private fun serverNote(
+        id: String,
+        text: String,
+    ) = SyncNote(id, text = text, createdAt = 1, updatedAt = 1)
+
+    private fun row(
+        uid: String,
+        id: String,
+        text: String,
+    ) = NoteEntity(uid, id, text, false, 1, 1, null, null, null, "[]")
+
+    private fun setText(
+        id: String,
+        text: String,
+    ) = SyncOp.NotePatch(0, id, buildJsonObject { put("text", JsonPrimitive(text)) }, emptyList(), emptyList())
+
+    private fun texts(uid: String) = runBlocking { db.dao().notes(uid).associate { it.id to it.text } }
+
+    private fun apply(
+        page: SyncResponse,
+        advance: Boolean = true,
+        sweep: SeenIds? = null,
+        uid: String = "u1",
+    ) = runBlocking {
+        store.deviceId(uid)
+        store.applyPage(uid, page, advance, sweep)
+    }
+
+    @Test
+    fun pendingOpsAreReappliedOnTheServerRow() {
+        runBlocking {
+            db.dao().upsertNotes(listOf(row("u1", "a", "mine")))
+            db.dao().addToOutbox(listOf(setText("a", "mine").toOutbox("u1")))
+        }
+        apply(page(5, listOf(serverNote("a", "server"))))
+        assertThat(texts("u1")).containsExactly("a", "mine")
+    }
+
+    @Test
+    fun aWriteAfterTheServerComputedThePageSurvives() {
+        // The page was computed before the user edited; the edit's op is still unsent when the page lands.
+        runBlocking {
+            db.dao().upsertNotes(listOf(row("u1", "a", "old")))
+            db.dao().upsertNotes(listOf(row("u1", "a", "edited")))
+            db.dao().addToOutbox(listOf(setText("a", "edited").toOutbox("u1")))
+        }
+        apply(page(5, listOf(serverNote("a", "old"))))
+        assertThat(texts("u1")).containsExactly("a", "edited")
+    }
+
+    @Test
+    fun sinceAdvancesOnlyWhenAsked() {
+        apply(page(5), advance = false)
+        assertThat(runBlocking { store.cursor("u1") }).isEqualTo(SyncCursor(null, null))
+        apply(page(7, epoch = "e2"))
+        assertThat(runBlocking { store.cursor("u1") }).isEqualTo(SyncCursor(7, "e2"))
+    }
+
+    @Test
+    fun restartInvalidatesTheCursorWithoutAdvancing() {
+        apply(page(7, epoch = "e2"))
+        runBlocking { store.applyPage("u1", page(9), advance = false, sweep = null, restart = true) }
+        assertThat(runBlocking { store.cursor("u1") }).isEqualTo(SyncCursor(null, null))
+    }
+
+    @Test
+    fun fullResyncRemovesOnlyRowsWithoutPendingOps() {
+        runBlocking {
+            db.dao().upsertNotes(listOf(row("u1", "kept", "k"), row("u1", "sent", "s"), row("u1", "gone", "g")))
+            db.dao().upsertNotes(listOf(row("u2", "other", "o")))
+            db.dao().addToOutbox(listOf(setText("kept", "k2").toOutbox("u1")))
+        }
+        val seen = SeenIds().apply { notes += "sent" }
+        apply(page(5, listOf(serverNote("sent", "s"))), sweep = seen)
+        assertThat(texts("u1").keys).containsExactly("kept", "sent")
+        assertThat(texts("u2").keys).containsExactly("other")
+    }
+
+    @Test
+    fun withoutASweepNothingIsRemoved() {
+        runBlocking { db.dao().upsertNotes(listOf(row("u1", "a", "a"))) }
+        apply(page(5), advance = false, sweep = null)
+        assertThat(texts("u1").keys).containsExactly("a")
+    }
+
+    @Test
+    fun aPurgedNoteIsRemovedEvenWithAPendingRestore() {
+        runBlocking {
+            db.dao().upsertNotes(listOf(row("u1", "a", "a")))
+            val restore =
+                SyncOp.NotePatch(0, "a", buildJsonObject { put("deletedAt", JsonNull) }, emptyList(), emptyList())
+            db.dao().addToOutbox(listOf(restore.toOutbox("u1")))
+        }
+        apply(page(5, listOf(SyncNote("a", purged = true))))
+        assertThat(texts("u1")).isEmpty()
     }
 
     @Test

@@ -61,6 +61,37 @@ private class FakeStore : SyncStore {
     }
 
     override suspend fun rejectedCount(uid: String) = ops.count { it.first == uid && it.second.seq in rejected }
+
+    class Applied(
+        val uid: String,
+        val page: SyncResponse,
+        val advance: Boolean,
+        val restart: Boolean,
+        val sweepNotes: Set<String>?,
+        val sweepLabels: Set<String>?,
+    )
+
+    val cursors = mutableMapOf<String, SyncCursor>()
+    val applied = mutableListOf<Applied>()
+    var failApplyOn = 0 // 1-based call number that throws
+
+    override suspend fun cursor(uid: String) = cursors[uid] ?: SyncCursor(null, null)
+
+    override suspend fun applyPage(
+        uid: String,
+        page: SyncResponse,
+        advance: Boolean,
+        sweep: SeenIds?,
+        restart: Boolean,
+    ) {
+        if (applied.size + 1 == failApplyOn) throw IOException("disk")
+        applied += Applied(uid, page, advance, restart, sweep?.notes?.toSet(), sweep?.labels?.toSet())
+        if (advance) {
+            cursors[uid] = SyncCursor(page.rev, page.epoch)
+        } else if (restart) {
+            cursors[uid] = SyncCursor(null, null)
+        }
+    }
 }
 
 private class FakeApi : FutabaApi {
@@ -96,6 +127,29 @@ private class FakeApi : FutabaApi {
         labels = emptyList(),
     )
 
+    // Pulls (no ops) are recorded apart so that [requests] stays the pushes the older tests count.
+    val pulls = mutableListOf<Pair<String, SyncRequest>>()
+    var pullHandler: suspend (Int, SyncRequest) -> SyncResponse = { _, _ -> response(serverSeq, emptyList()) }
+
+    @Suppress("LongParameterList") // a test builder with defaults
+    fun page(
+        rev: Long,
+        more: Boolean,
+        full: Boolean = false,
+        epoch: String = "e",
+        notes: List<String> = emptyList(),
+        labels: List<String> = emptyList(),
+    ) = SyncResponse(
+        full = full,
+        ackSeq = serverSeq,
+        rejected = emptyList(),
+        epoch = epoch,
+        rev = rev,
+        more = more,
+        notes = notes.map { SyncNote(it, text = "t") },
+        labels = labels.map { SyncLabel(it, name = "l", color = "c") },
+    )
+
     override suspend fun signIn(idToken: String) = error("unused")
 
     override suspend fun signOut(token: String) = error("unused")
@@ -104,11 +158,12 @@ private class FakeApi : FutabaApi {
         token: String,
         request: SyncRequest,
     ): SyncResponse {
-        requests += token to request
+        val pull = request.ops.isEmpty()
+        (if (pull) pulls else requests) += token to request
         running++
         maxRunning = maxOf(maxRunning, running)
         try {
-            return handler(requests.size, request)
+            return if (pull) pullHandler(pulls.size, request) else handler(requests.size, request)
         } finally {
             running--
         }
@@ -123,6 +178,7 @@ private fun create(
 ) = SyncOp.NoteCreate(seq, "n$seq", text, false, 1, 1, null, emptyList(), null, null)
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass") // one fixture (store, api, sessions, virtual time) shared by every engine test
 class SyncEngineTest {
     private val store = FakeStore()
     private val api = FakeApi()
@@ -574,6 +630,241 @@ class SyncEngineTest {
             runCurrent()
             sync.await()
             assertThat(engine.status.value).isEqualTo(SyncStatus(null, 0))
+        }
+
+    @Test
+    fun aFirstPullAsksFromZeroAndSinceAdvancesWithEachAppliedPage() =
+        runTest {
+            api.pullHandler =
+                { n, _ -> if (n == 1) api.page(5, more = true, full = true) else api.page(9, more = false) }
+            assertThat(engine().syncNow()).isTrue()
+            assertThat(api.pulls.map { it.second.since }).containsExactly(0L, 5L).inOrder()
+            assertThat(api.pulls.map { it.second.epoch }).containsExactly(null, "e").inOrder()
+            assertThat(store.cursors["u1"]).isEqualTo(SyncCursor(9, "e"))
+        }
+
+    @Test
+    fun sinceAdvancesOnlyWithAnAppliedPage() =
+        runTest {
+            store.cursors["u1"] = SyncCursor(3, "e")
+            api.pullHandler = { n, _ -> if (n == 1) api.page(5, more = true) else api.page(9, more = false) }
+            store.failApplyOn = 2
+            assertThat(engine().syncNow()).isFalse()
+            assertThat(store.cursors["u1"]).isEqualTo(SyncCursor(5, "e"))
+            assertThat(api.pulls.map { it.second.since }).containsExactly(3L, 5L).inOrder()
+        }
+
+    @Test
+    fun aFailedPullKeepsTheCursor() =
+        runTest {
+            store.cursors["u1"] = SyncCursor(3, "e")
+            api.pullHandler = { _, _ -> throw IOException("lost") }
+            assertThat(engine().syncNow()).isFalse()
+            assertThat(store.cursors["u1"]).isEqualTo(SyncCursor(3, "e"))
+            assertThat(store.applied).isEmpty()
+        }
+
+    @Test
+    fun epochChangeTriggersAFullResyncThatSweepsOnlyAfterTheLastPage() =
+        runTest {
+            store.cursors["u1"] = SyncCursor(3, "old")
+            api.pullHandler = { n, _ ->
+                if (n == 1) {
+                    api.page(5, more = true, full = true, epoch = "new", notes = listOf("a"), labels = listOf("x"))
+                } else {
+                    api.page(9, more = false, epoch = "new", notes = listOf("b"))
+                }
+            }
+            assertThat(engine().syncNow()).isTrue()
+            assertThat(api.pulls.map { it.second.epoch }).containsExactly("old", "new").inOrder()
+            assertThat(store.applied.map { it.advance }).containsExactly(false, true).inOrder()
+            assertThat(store.applied[0].sweepNotes).isNull()
+            assertThat(store.applied[1].sweepNotes).containsExactly("a", "b")
+            assertThat(store.applied[1].sweepLabels).containsExactly("x")
+            assertThat(store.cursors["u1"]).isEqualTo(SyncCursor(9, "new"))
+        }
+
+    @Test
+    fun interruptedFullResyncRemovesNothingAndInvalidatesTheOldCursor() =
+        runTest {
+            store.cursors["u1"] = SyncCursor(3, "old")
+            api.pullHandler = { n, _ ->
+                if (n ==
+                    1
+                ) {
+                    api.page(5, more = true, full = true, epoch = "new", notes = listOf("a"))
+                } else {
+                    throw IOException("x")
+                }
+            }
+            assertThat(engine().syncNow()).isFalse()
+            assertThat(store.applied.map { it.sweepNotes }).containsExactly(null)
+            // The old cursor must not stay valid: the server could come to accept it again.
+            assertThat(store.cursors["u1"]).isEqualTo(SyncCursor(null, null))
+        }
+
+    @Test
+    fun aSecondFullFlagRestartsTheSeenIds() =
+        runTest {
+            store.cursors["u1"] = SyncCursor(3, "old")
+            api.pullHandler = { n, _ ->
+                when (n) {
+                    1 -> api.page(5, more = true, full = true, epoch = "n1", notes = listOf("a"))
+                    else -> api.page(9, more = false, full = true, epoch = "n2", notes = listOf("b"))
+                }
+            }
+            assertThat(engine().syncNow()).isTrue()
+            assertThat(store.applied.last().sweepNotes).containsExactly("b")
+        }
+
+    @Test
+    fun aPullThatDoesNotProgressStops() =
+        runTest {
+            store.cursors["u1"] = SyncCursor(5, "e")
+            api.pullHandler = { _, _ -> api.page(5, more = true) }
+            assertThat(engine().syncNow()).isFalse()
+            assertThat(api.pulls).hasSize(1)
+        }
+
+    @Test
+    fun signOutDuringAPullDropsTheResponse() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            api.pullHandler = { _, _ ->
+                gate.await()
+                api.page(5, more = false, notes = listOf("a"))
+            }
+            val sync = async { engine().syncNow() }
+            runCurrent()
+            sessions.clear()
+            gate.complete(Unit)
+            runCurrent()
+            assertThat(sync.await()).isFalse()
+            assertThat(store.applied).isEmpty()
+            assertThat(store.cursors).isEmpty()
+        }
+
+    @Test
+    fun anAccountSwitchDuringAPullDropsTheResponse() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            api.pullHandler = { _, _ ->
+                gate.await()
+                api.page(5, more = false)
+            }
+            val sync = async { engine().syncNow() }
+            runCurrent()
+            sessions.save(Session("u2", "b@example.com", "tok2"))
+            gate.complete(Unit)
+            runCurrent()
+            sync.await()
+            assertThat(store.applied.filter { it.uid == "u1" }).isEmpty()
+        }
+
+    @Test
+    fun syncNowDuringARunWaitsForAFreshPull() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val gate2 = CompletableDeferred<Unit>()
+            api.pullHandler = { n, _ ->
+                if (n == 1) gate.await() else gate2.await()
+                api.page(n.toLong(), more = false)
+            }
+            val engine = engine()
+            engine.request()
+            runCurrent()
+            assertThat(api.pulls).hasSize(1)
+            val now = async { engine.syncNow() }
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            assertThat(api.pulls).hasSize(2)
+            assertThat(now.isCompleted).isFalse() // the first pull is not the fresh one
+            gate2.complete(Unit)
+            runCurrent()
+            assertThat(now.await()).isTrue()
+            assertThat(api.pulls).hasSize(2) // the waiter got a pull that started after its call
+            assertThat(store.applied.map { it.page.rev }).containsExactly(1L, 2L).inOrder()
+        }
+
+    @Test
+    fun aFullResyncStartsItsRevisionsFromZero() =
+        runTest {
+            store.cursors["u1"] = SyncCursor(1000, "old")
+            api.pullHandler = { n, _ ->
+                if (n == 1) {
+                    api.page(500, more = true, full = true, epoch = "new", notes = listOf("a"))
+                } else {
+                    api.page(600, more = false, epoch = "new", notes = listOf("b"))
+                }
+            }
+            assertThat(engine().syncNow()).isTrue()
+            assertThat(api.pulls.map { it.second.since }).containsExactly(1000L, 500L).inOrder()
+            assertThat(store.cursors["u1"]).isEqualTo(SyncCursor(600, "new"))
+            assertThat(store.applied.last().sweepNotes).containsExactly("a", "b")
+        }
+
+    @Test
+    fun anInterruptedFullResyncRestartsFromZeroNextTime() =
+        runTest {
+            store.cursors["u1"] = SyncCursor(1000, "e") // the server rolled back to 900, same epoch
+            api.pullHandler = { n, _ ->
+                when (n) {
+                    1 -> api.page(500, more = true, full = true, notes = listOf("a"))
+                    2 -> throw IOException("x")
+                    else -> api.page(900, more = false, full = true, notes = listOf("a"))
+                }
+            }
+            val engine = engine()
+            assertThat(engine.syncNow()).isFalse()
+            assertThat(engine.syncNow()).isTrue()
+            assertThat(api.pulls.map { it.second.since }).containsExactly(1000L, 500L, 0L).inOrder()
+            assertThat(
+                api.pulls
+                    .last()
+                    .second.epoch,
+            ).isNull()
+            assertThat(store.cursors["u1"]).isEqualTo(SyncCursor(900, "e"))
+        }
+
+    @Test
+    fun aLateFailureOfThePreviousAccountStartsNoRetryForTheNewOne() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            api.pullHandler = { _, _ ->
+                gate.await()
+                throw IOException("late")
+            }
+            val sync = async { engine().syncNow() }
+            runCurrent()
+            sessions.save(Session("u2", "b@example.com", "tok2"))
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            sync.await()
+            settle()
+            assertThat(delays).isEmpty()
+            assertThat(api.pulls).hasSize(1)
+        }
+
+    @Test
+    fun switchingAccountCancelsTheRetryTimer() =
+        runTest {
+            api.pullHandler = { _, _ -> throw IOException("x") }
+            engine().syncNow()
+            assertThat(api.pulls).hasSize(1)
+            sessions.save(Session("u2", "b@example.com", "tok2"))
+            runCurrent()
+            settle()
+            assertThat(api.pulls).hasSize(1) // the timer of u1 did not sync u2
+        }
+
+    @Test
+    fun aPullBacksOffLikeAPush() =
+        runTest {
+            api.pullHandler = { _, _ -> throw ApiException.Temporary(503, null, null) }
+            assertThat(engine().syncNow()).isFalse()
+            assertThat(delays).containsExactly(1_000L)
         }
 }
 
