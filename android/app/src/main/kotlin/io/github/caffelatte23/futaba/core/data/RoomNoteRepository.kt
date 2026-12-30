@@ -327,6 +327,29 @@ class RoomNoteRepository
             }
         }
 
+        override suspend fun note(id: String): Note? {
+            val current = uid.value ?: return null
+            return db
+                .dao()
+                .notes(current, listOf(id))
+                .firstOrNull()
+                ?.takeIf { uid.value == current }
+                ?.toNote()
+        }
+
+        override suspend fun purge(notes: List<Note>) {
+            enqueue("purge") { u ->
+                commit(u, notes.map(Note::id)) { snapshot ->
+                    requireCurrent(u)
+                    notes.mapNotNull { note ->
+                        note.deletedAt
+                            ?.takeIf { it == snapshot.notes[note.id]?.deletedAt }
+                            ?.let { SyncOp.NotePurge(UNASSIGNED_SEQ, note.id, it.toEpochMilli()) }
+                    }
+                }
+            }.await()
+        }
+
         override suspend fun purgeTrash(now: Instant) {
             val limit = now.minus(TRASH_RETENTION).toEpochMilli()
             val current = uid.value ?: return

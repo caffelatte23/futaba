@@ -25,11 +25,10 @@ class TrashViewModel
     internal constructor(
         private val repo: NoteRepository,
         private val workContext: CoroutineContext,
-        private val deleteNotes: suspend (List<Note>) -> Unit,
     ) : ViewModel() {
         @Inject
         @Suppress("InjectDispatcher") // Filtering runs off the UI thread; tests use the other constructor.
-        constructor(repo: NoteRepository, deletion: TrashDeletion) : this(repo, Dispatchers.Default, deletion::delete)
+        constructor(repo: NoteRepository) : this(repo, Dispatchers.Default)
 
         private val _deleting = MutableStateFlow(false)
         val deleting = _deleting.asStateFlow()
@@ -59,7 +58,7 @@ class TrashViewModel
             _deleteFailed.value = false
             viewModelScope.launch(workContext) {
                 try {
-                    deleteNotes(candidates)
+                    repo.purge(candidates)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
