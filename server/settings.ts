@@ -15,10 +15,10 @@ export function workerName(mode: string) {
   return mode === 'production' ? 'futaba' : 'futaba-dev';
 }
 
-export function databaseId(mode: string, value: string | undefined, deploying = false) {
+export function databaseId(mode: string, value: string | undefined) {
   const id = value?.trim();
-  if ((deploying || mode === 'production') && (!id || id === localId)) {
-    throw new Error('Set D1_DATABASE_ID in .env.' + mode);
+  if (mode === 'production' && (!id || id === localId)) {
+    throw new Error('Missing FUTABA_D1_ID for production');
   }
   return id || localId;
 }
