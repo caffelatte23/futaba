@@ -1,51 +1,64 @@
-<img src="extension/public/icon/128.png" width="72" alt="">
+<p align="center">
+  <img src="extension/public/icon/128.png" width="76" alt="Futaba icon">
+</p>
 
-# Futaba
+<h1 align="center">Futaba</h1>
 
-書くまで0秒。整理はあとで、しなくてもいい。
+<p align="center">
+  <strong>Zero seconds to start writing. Organize later — or never.</strong><br>
+  A personal idea notebook for Android and Chrome with real-time Firebase sync and a read-only MCP server.
+</p>
 
-Futaba（双葉）は、思いついたことをすぐ書き留めるためのアイデア帳です。Android アプリと Chrome 拡張があり、同じ Google アカウントでメモが同期されます。
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platform-Android%208%2B%20%7C%20Chrome-lightgrey.svg" alt="Platform: Android 8+ | Chrome">
+  <img src="https://img.shields.io/badge/Kotlin%20%7C%20TypeScript-Monorepo-3178C6.svg" alt="Kotlin and TypeScript Monorepo">
+</p>
 
-個人で使うために作っているアプリで、ストアでは配布していません。使うには、自分の Firebase プロジェクトを用意してビルドします。
+---
 
-## できること
+Futaba (双葉) is a lightweight idea notebook designed to capture thoughts the moment they appear. Notes sync across the Android app and Chrome extension using your own Google account and Firebase project.
 
-**書く**
+> [!NOTE]
+> Futaba is built for personal use and is not distributed on app stores. To run it, provision your own Firebase project and build from source.
 
-- アプリを開くとすぐ入力欄。下書きは自動で保存
-- ホーム画面ウィジェット、クイック設定タイル、他のアプリの共有メニューからも追加
-- Chrome 拡張のポップアップで書く。右クリックの「Futabaに追加」で、選択した文字とページの URL を保存
-- オフラインでも書けて、つながったときに同期（Android）
+## Features
 
-**整理する**
+### Capture
 
-- 本文に `#ラベル` と書くか、入力中にラベルを選んで分類。1 件に複数付けられる
-- ピン留め、複数選択でのラベル付けと削除
-- 削除したメモは 30 日間、元に戻せる
+- **Instant input** — Opens directly into the composer with automatic draft saving.
+- **Quick entry points (Android)** — Capture from the home screen widget, Quick Settings tile, or Android share menu.
+- **Browser capture (Chrome)** — Write from the extension popup or right-click selected text to save the quote and page URL via *"Add to Futaba"*.
+- **Offline-first (Android)** — Write offline and sync automatically via Firestore local cache when reconnected.
 
-**見返す**
+### Organize
 
-- 全文検索とラベル別の表示
-- 30 日より前のメモを 1 件表示するウィジェット「むかしのメモ」
-- メモに含まれる https リンクのページタイトルを表示
-- Markdown での書き出し
+- **Inline `#labels`** — Tag notes by typing `#label` in the body or picking labels while composing (multiple labels per note).
+- **Batch actions & pinning** — Pin important notes and multi-select notes for bulk labeling or deletion.
+- **30-day trash** — Deleted notes can be restored for up to 30 days.
 
-**AI とつなぐ**
+### Review & Export
 
-- Claude Code や Codex からメモを検索・閲覧できる、読み取り専用の [MCP サーバー](mcp/README.md)
+- **Search & filter** — Full-text search and label-based filtering.
+- **Rediscover past ideas** — Home screen widget (*"Old Note"*) surfaces a random note older than 30 days.
+- **Link previews & export** — Automatically fetches page titles for `https://` links and exports notes to Markdown.
 
-これまでの変更は [CHANGELOG.md](CHANGELOG.md) にあります。
+### AI Integration
 
-## 自分の環境で動かす
+- **Read-only MCP server** — Search and read your notes from Claude Code, Codex, and other MCP-compatible clients via the bundled [MCP server](mcp/README.md).
 
-### 必要なもの
+See [CHANGELOG.md](CHANGELOG.md) for release history.
 
-- Android 8.0 以降の端末と Android SDK（アプリを使う場合）
-- Chrome（拡張を使う場合）
-- [mise](https://mise.jdx.dev/)（Node.js・pnpm・Java・Firebase CLI を入れるため）
-- Firebase プロジェクト
+## Getting Started
 
-### 1. ツールと依存パッケージを入れる
+### Prerequisites
+
+- **Android 8.0+ (API 26+)** device and Android SDK (for the Android app)
+- **Google Chrome** (for the browser extension)
+- **[mise](https://mise.jdx.dev/)** (manages Node.js, pnpm, Java, and Firebase CLI)
+- A **Firebase project**
+
+### 1. Install toolchain and dependencies
 
 ```sh
 git clone https://github.com/caffelatte23/futaba.git
@@ -55,60 +68,73 @@ mise install
 mise exec -- pnpm install
 ```
 
-### 2. Firebase を用意する
+### 2. Configure Firebase
 
-1. [Firebase コンソール](https://console.firebase.google.com/)でプロジェクトを作ります。
-2. Authentication で Google ログインを有効にします。
-3. Firestore を本番環境モードで作ります。
-4. セキュリティルールを反映します。メモは本人だけが読み書きできます。
+1. Create a project in the [Firebase Console](https://console.firebase.google.com/).
+2. Enable **Google Sign-In** in Firebase Authentication.
+3. Create a **Cloud Firestore** database in production mode.
+4. Deploy the Firestore security rules (restricts read/write access to the authenticated owner):
 
 ```sh
 mise exec -- firebase login
-mise exec -- firebase deploy --only firestore --config firebase/firebase.json --project <プロジェクトID>
+mise exec -- firebase deploy --only firestore --config firebase/firebase.json --project <your-project-id>
 ```
 
-### 3. Android アプリを入れる
+### 3. Build and install the Android app
 
-1. Firebase に Android アプリ `io.github.caffelatte23.futaba` を追加し、ビルドに使う署名鍵の SHA-1 を登録します。
-2. `google-services.json` をダウンロードして `android/app/` に置きます。
-3. 端末をつないで、デバッグ版をインストールします。
+1. Add an Android app with package name `io.github.caffelatte23.futaba` in Firebase and register your signing key's SHA-1 fingerprint.
+2. Download `google-services.json` and place it at `android/app/google-services.json`.
+3. Connect your Android device and install the debug build:
 
 ```sh
 mise exec -- node scripts/gradlew.mjs installDebug
 ```
 
-リリース版を作る場合は、`android/keystore.properties.example` をもとに `android/keystore.properties` を作り、`installDebug` の代わりに `assembleRelease` を実行します。APK は `android/app/build/outputs/apk/release/` にできます。
+To build a signed release APK, copy `android/keystore.properties.example` to `android/keystore.properties` and run `assembleRelease` instead of `installDebug`. The APK is generated in `android/app/build/outputs/apk/release/`.
 
-### 4. Chrome 拡張を入れる
+### 4. Build and load the Chrome extension
 
-1. Firebase にウェブアプリを追加します。
-2. `extension/.env.example` をもとに `extension/.env` を作り、ウェブアプリの設定値と、ウェブ用 OAuth クライアントの ID を入れます。
-3. Google Cloud コンソールで、その OAuth クライアントの承認済みのリダイレクト URI に `https://cngnbcfpgboejngepilblodgccopmahc.chromiumapp.org/` を追加します。
-4. ビルドします。
+1. Add a Web app in your Firebase project.
+2. Copy `extension/.env.example` to `extension/.env` and fill in your Firebase web config and Google OAuth web client ID.
+3. In Google Cloud Console, add `https://cngnbcfpgboejngepilblodgccopmahc.chromiumapp.org/` to your OAuth client's authorized redirect URIs.
+4. Build the extension:
 
 ```sh
 mise exec -- pnpm --filter extension build
 ```
 
-5. `chrome://extensions` でデベロッパーモードをオンにし、「パッケージ化されていない拡張機能を読み込む」から `extension/.output/chrome-mv3` を選びます。
+5. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `extension/.output/chrome-mv3`.
 
-## 構成
+## Project Structure
 
-| ディレクトリ | 内容 |
-|---|---|
-| `android/` | Android アプリ（Kotlin・Jetpack Compose・Material 3・Hilt・Glance） |
-| `extension/` | Chrome 拡張（Manifest V3・WXT・TypeScript） |
-| `mcp/` | 読み取り専用の MCP サーバー（Node.js・TypeScript） |
-| `firebase/` | Firestore のセキュリティルールとテスト |
-| `spec/` | Android と拡張で共有する `#ラベル` 判定のテストケース |
-| `scripts/` | 検査とビルドの補助スクリプト |
+| Directory | Description |
+| --- | --- |
+| `android/` | Android app (Kotlin, Jetpack Compose, Material 3, Hilt, Glance) |
+| `extension/` | Chrome extension (Manifest V3, WXT, TypeScript) |
+| `mcp/` | Read-only MCP server for AI assistants (Node.js, TypeScript) |
+| `firebase/` | Firestore security rules and rule tests |
+| `spec/` | Shared `#label` parsing test cases for Android and Chrome extension |
+| `scripts/` | Build and verification helper scripts |
 
-データは Firebase（Authentication・Firestore）に保存します。Android アプリのオフライン対応には、Firestore の端末内キャッシュを使っています。
+## Development
 
-`mise exec -- pnpm check` で、静的解析と単体テスト、セキュリティルールのテストをまとめて実行できます。
+Run all static checks, unit tests, and Firestore security rule tests:
 
-## ライセンス
+```sh
+mise exec -- pnpm check
+```
+
+Format all workspaces (TypeScript & Kotlin):
+
+```sh
+mise exec -- pnpm format
+```
+
+## License
 
 [MIT License](LICENSE)
 
-Android アプリのアイコンの一部は Google の [Material Icons](https://github.com/google/material-design-icons)、`android/gradle/wrapper/` と `android/gradlew*` は [Gradle](https://github.com/gradle/gradle) のもので、どちらも [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) です。
+### Third-Party Notices
+
+- Selected Android app icons are from Google's [Material Icons](https://github.com/google/material-design-icons) ([Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)).
+- `android/gradle/wrapper/` and `android/gradlew*` are from [Gradle](https://github.com/gradle/gradle) ([Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)).
